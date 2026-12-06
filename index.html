@@ -154,6 +154,33 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 .photo-grid{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .photo-thumb{width:72px;height:72px;border-radius:4px;object-fit:cover;border:1px solid var(--border);cursor:pointer}
 
+/* ── TICKET VIEWS ── */
+.view-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:1.25rem}
+.view-row .tab-bar{margin-bottom:0}
+.seg{display:inline-flex;border:1px solid var(--border-strong);border-radius:4px;overflow:hidden;background:#fff;flex-shrink:0}
+.seg button{padding:7px 12px;border:none;border-right:1px solid var(--border);background:#fff;font-family:inherit;font-size:12px;cursor:pointer;color:var(--muted)}
+.seg button:last-child{border-right:none}
+.seg button.active{background:var(--amber);color:#fff;font-weight:700}
+.tlist{overflow-x:auto;background:#fff;border:1px solid var(--border);border-radius:4px}
+.tlist table,.imp-table{width:100%;border-collapse:collapse;font-size:13px}
+.tlist th,.imp-table th{text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:9px 10px;border-bottom:1px solid var(--border);white-space:nowrap;background:var(--cream)}
+.tlist td,.imp-table td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+.tlist tr:last-child td{border-bottom:none}
+.tlist tbody tr{cursor:pointer}
+.tlist tbody tr:hover td{background:var(--cream)}
+.tlist .t-title{font-weight:700;min-width:180px}
+.tlist td.ticket-id{white-space:nowrap}
+.board{display:grid;grid-template-columns:repeat(4,minmax(230px,1fr));gap:10px;overflow-x:auto;align-items:start;padding-bottom:6px}
+.board-col{background:var(--surface2);border-radius:4px;padding:8px;min-width:230px}
+.board-col-hdr{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;padding:4px 4px 8px;display:flex;justify-content:space-between;color:var(--charcoal)}
+.board-col .ticket-card{margin-bottom:6px;padding:10px 12px}
+.file-tile{display:inline-flex;align-items:center;gap:6px;max-width:220px;padding:8px 10px;border:1px solid var(--border);border-radius:4px;background:var(--cream);font-size:12px;color:var(--charcoal);text-decoration:none}
+.file-tile span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layout-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:12px}
+.imp-table select{padding:6px 28px 6px 8px;font-size:12px}
+.imp-box{background:#fff;border:1px solid var(--border);border-radius:4px;padding:16px;margin-bottom:12px}
+.imp-h{font-size:13px;font-weight:700;margin-bottom:10px}
+
 /* ── MOBILE ── */
 @media(max-width:768px){
   .sidebar{left:-220px;transition:left .25s cubic-bezier(.4,0,.2,1)}
@@ -283,6 +310,8 @@ var attachments = [];
 var expenses = [];
 var designLists = [];
 var designItems = [];
+var layouts = [];
+var USER_COLS = 'id,name,email,role,state_id,location_id,specialty,avatar,whatsapp,created_at,telegram_id,city_name,user_code';
 
 // ============================================================
 // SUPABASE INIT
@@ -320,24 +349,16 @@ async function doLogin(){
 
   if(!user || !pass){ showErr('Please enter username and password'); return; }
 
-  // Superadmin
-  if(user === 'superadmin@benne.in' && pass === 'Benne@Super2026!'){
-    await loginSuccess({id:'sa1',name:'Super Admin',username:'superadmin',role:'superadmin',city_id:null});
-    return;
-  }
-
   // Wait for DB
   if(!supaDB){ await initDB(); }
   if(!supaDB){ showErr('Connection error. Please refresh.'); return; }
 
   try{
-    var {data, error} = await supaDB.from('users')
-      .select('*')
-      .eq('email', user)
-      .eq('pass', pass)
-      .single();
-    if(error || !data){ showErr('Invalid username or password'); return; }
-    await loginSuccess(data);
+    // Checked on the server; the password never comes back to the page
+    var {data, error} = await supaDB.rpc('mos_login', {p_email:user, p_pass:pass});
+    if(error) throw error;
+    if(!data || !data.length){ showErr('Invalid username or password'); return; }
+    await loginSuccess(data[0]);
   } catch(e){ showErr('Login failed: '+e.message); }
 }
 
@@ -395,7 +416,7 @@ function homeFor(role){
 function doLogout(){
   session = null;
   localStorage.removeItem('mos_session');
-  tickets=[]; users=[]; locations=[]; cities=[]; comments=[]; attachments=[]; expenses=[]; designLists=[]; designItems=[];
+  tickets=[]; users=[]; locations=[]; cities=[]; comments=[]; attachments=[]; expenses=[]; designLists=[]; designItems=[]; layouts=[]; _imp=null;
   document.getElementById('app').style.display = 'none';
   document.getElementById('auth').style.display = 'flex';
   document.getElementById('l-user').value = '';
@@ -409,6 +430,7 @@ function doLogout(){
   try{
     var s = JSON.parse(saved);
     if(!s || !s.id || !s.role) return;
+    if('pass' in s){ delete s.pass; localStorage.setItem('mos_session', JSON.stringify(s)); }
     session = s;
     document.getElementById('auth').style.display = 'none';
     document.getElementById('app').style.display = 'flex';
@@ -431,16 +453,17 @@ function doLogout(){
 async function loadData(){
   if(!isLive) return;
   try{
-    var [c, l, u, t, cm, at, ex, dl, di] = await Promise.all([
+    var [c, l, u, t, cm, at, ex, dl, di, ly] = await Promise.all([
       supaDB.from('cities').select('*').order('name'),
       supaDB.from('locations').select('*').order('name'),
-      supaDB.from('users').select('*').order('name'),
+      supaDB.from('users').select(USER_COLS).order('name'),
       supaDB.from('tickets').select('*').order('created_at',{ascending:false}),
       supaDB.from('comments').select('*').order('created_at',{ascending:true}),
       supaDB.from('attachments').select('*').order('created_at',{ascending:false}),
       supaDB.from('expenses').select('*').order('created_at',{ascending:false}),
       supaDB.from('design_lists').select('*').order('created_at',{ascending:false}),
       supaDB.from('design_items').select('*').order('sort_order',{ascending:true}),
+      supaDB.from('location_layouts').select('*').order('created_at',{ascending:false}),
     ]);
     if(c.data) cities = c.data;
     if(l.data) locations = l.data;
@@ -451,6 +474,7 @@ async function loadData(){
     if(ex.data) expenses = ex.data;
     if(dl.data) designLists = dl.data;
     if(di.data) designItems = di.data;
+    if(ly.data) layouts = ly.data;
   } catch(e){ console.warn('loadData error:', e.message); }
 }
 
@@ -472,6 +496,7 @@ var NAV = {
     {id:'users',i:'👥',l:'Users & roles'},
     {id:'reports',i:'📊',l:'Reports'},
     // More
+    {id:'import',i:'📥',l:'Import sheet',more:true},
     {id:'expenses',i:'💰',l:'Expenses',more:true},
     {id:'design',i:'🎨',l:'Design',more:true},
     {id:'profile',i:'👤',l:'My profile',more:true},
@@ -479,15 +504,19 @@ var NAV = {
   founder:[
     {id:'dashboard',i:'⊞',l:'Dashboard'},
     {id:'tickets',i:'🎫',l:'Tickets'},
+    {id:'locations',i:'📍',l:'Locations'},
     {id:'reports',i:'📊',l:'Reports'},
+    {id:'import',i:'📥',l:'Import sheet',more:true},
     {id:'design',i:'🎨',l:'Design',more:true},
     {id:'profile',i:'👤',l:'My profile',more:true},
   ],
   manager:[
     {id:'dashboard',i:'⊞',l:'Dashboard'},
     {id:'tickets',i:'🎫',l:'Tickets'},
+    {id:'locations',i:'📍',l:'Locations'},
     {id:'expenses',i:'💰',l:'Expenses'},
     {id:'reports',i:'📊',l:'Reports'},
+    {id:'import',i:'📥',l:'Import sheet',more:true},
     {id:'design',i:'🎨',l:'Design',more:true},
     {id:'profile',i:'👤',l:'My profile',more:true},
   ],
@@ -519,6 +548,7 @@ var NAV = {
     {id:'users',i:'👥',l:'Users & roles'},
     {id:'locations',i:'📍',l:'Locations'},
     {id:'reports',i:'📊',l:'Reports'},
+    {id:'import',i:'📥',l:'Import sheet',more:true},
     {id:'design',i:'🎨',l:'Design',more:true},
     {id:'expenses',i:'💰',l:'Expenses',more:true},
     {id:'profile',i:'👤',l:'My profile',more:true},
@@ -603,6 +633,7 @@ function navTo(page){
     expenses: renderExpenses,
     design: renderDesign,
     profile: renderProfile,
+    'import': renderImport,
   };
   if(pages[page]) pages[page]();
   else document.getElementById('main').innerHTML = '<div class="empty"><div class="empty-icon">🚧</div><div class="empty-text">Coming soon</div></div>';
@@ -610,7 +641,7 @@ function navTo(page){
 }
 
 function pageName(p){
-  var map={dashboard:'Dashboard',tickets:'Tickets','my-tasks':'My Tasks',locations:'Locations',users:'Users & Roles',reports:'Reports',expenses:'Expenses',design:'Design',profile:'My Profile'};
+  var map={dashboard:'Dashboard',tickets:'Tickets','my-tasks':'My Tasks',locations:'Locations',users:'Users & Roles',reports:'Reports',expenses:'Expenses',design:'Design',profile:'My Profile','import':'Import sheet'};
   return map[p]||p;
 }
 
@@ -718,6 +749,11 @@ function visibleTickets(){
 async function dbInsert(table, row){
   if(!isLive) return null;
   try{
+    if(table === 'users'){
+      var r1 = await supaDB.from(table).insert([row]);
+      if(r1.error) throw r1.error;
+      var copy = Object.assign({}, row); delete copy.pass; return copy;
+    }
     var {data, error} = await supaDB.from(table).insert([row]).select().single();
     if(error) throw error;
     return data;
@@ -793,26 +829,51 @@ function miniTicketCard(t){
 // ============================================================
 // TICKETS
 // ============================================================
+function ticketView(){ var v = localStorage.getItem('mos_tview'); return ['cards','list','board'].includes(v) ? v : 'cards'; }
+function setTicketView(v){ localStorage.setItem('mos_tview', v); renderTickets(); }
+function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function locLabel(locId){ var loc = getLoc(locId); var city = getCity(loc.city); return (city.name && city.name!=='Unknown' ? city.name+' – ' : '')+loc.name; }
+
 function renderTickets(){
   var vis = visibleTickets();
+  var view = ticketView();
   var statusFilter = window._ticketStatus || 'all';
-  var filtered = statusFilter === 'all' ? vis : vis.filter(function(t){ return t.status === statusFilter; });
+  var filtered = (statusFilter === 'all' || view === 'board') ? vis : vis.filter(function(t){ return t.status === statusFilter; });
 
-  var statuses = ['all','Open','In Progress','Resolved','On Hold'];
-  var tabBar = '<div class="tab-bar">'+statuses.map(function(s){
+  var statuses = ['all','Open','In Progress','On Hold','Resolved'];
+  var tabBar = view === 'board' ? '<div></div>' : '<div class="tab-bar">'+statuses.map(function(s){
     var count = s==='all' ? vis.length : vis.filter(function(t){ return t.status===s; }).length;
-    return '<button class="tab-btn'+(statusFilter===s?' active':'')+'" onclick="window._ticketStatus=\''+s+'\';renderTickets()">'+s+' ('+count+')</button>';
+    return '<button class="tab-btn'+(statusFilter===s?' active':'')+'" onclick="window._ticketStatus=\''+s+'\';renderTickets()">'+(s==='all'?'All':s)+' ('+count+')</button>';
+  }).join('')+'</div>';
+  var seg = '<div class="seg">'+[['cards','▤ Cards'],['list','☰ List'],['board','▥ Board']].map(function(v){
+    return '<button class="'+(view===v[0]?'active':'')+'" onclick="setTicketView(\''+v[0]+'\')">'+v[1]+'</button>';
   }).join('')+'</div>';
 
-  var canRaise = true; // Everyone can raise
-  var cards = filtered.length
-    ? filtered.map(function(t){ return ticketCard(t); }).join('')
-    : '<div class="empty"><div class="empty-icon">🎫</div><div class="empty-text">No tickets found</div></div>';
+  var body;
+  if(!filtered.length){
+    body = '<div class="empty"><div class="empty-icon">🎫</div><div class="empty-text">No tickets found</div></div>';
+  } else if(view === 'list'){
+    body = '<div class="tlist"><table><thead><tr><th>ID</th><th>Title</th><th>Location</th><th>Status</th><th>Priority</th><th>Assigned to</th><th>Raised</th></tr></thead><tbody>'
+      + filtered.map(function(t){
+          var a = t.assigned_to ? getUser(t.assigned_to) : null;
+          return '<tr onclick="openTicket(\''+t.id+'\')"><td class="ticket-id">'+esc(t.id)+'</td><td class="t-title">'+esc(t.title)+(t.is_recurring?' 🔄':'')+'</td><td>'+esc(locLabel(t.location_id))+'</td><td>'+statusBadge(t.status)+'</td><td>'+priorityBadge(t.priority)+'</td><td>'+(a?esc(a.name):'<span style="color:var(--red)">Unassigned</span>')+'</td><td style="white-space:nowrap">'+dateStr(t.created_at)+'</td></tr>';
+        }).join('')
+      + '</tbody></table></div>';
+  } else if(view === 'board'){
+    body = '<div class="board">'+['Open','In Progress','On Hold','Resolved'].map(function(st){
+      var col = filtered.filter(function(t){ return st==='Resolved' ? (t.status==='Resolved'||t.status==='Closed') : t.status===st; });
+      return '<div class="board-col"><div class="board-col-hdr"><span>'+st+'</span><span style="color:var(--muted)">'+col.length+'</span></div>'
+        + (col.length ? col.map(function(t){ return miniTicketCard(t); }).join('') : '<div style="font-size:12px;color:var(--muted);padding:8px 4px">Nothing here</div>')
+        + '</div>';
+    }).join('')+'</div>';
+  } else {
+    body = filtered.map(function(t){ return ticketCard(t); }).join('');
+  }
 
   document.getElementById('main').innerHTML = '<div class="fade-in">'
     + '<div class="page-hdr"><div><div class="page-title">Tickets</div><div class="page-sub">'+filtered.length+' of '+vis.length+' tickets</div></div>'
     + '<button class="btn primary" onclick="openRaiseTicket()">+ Raise ticket</button></div>'
-    + tabBar + cards + '</div>';
+    + '<div class="view-row">'+tabBar+seg+'</div>' + body + '</div>';
 }
 
 function ticketCard(t){
@@ -823,6 +884,11 @@ function ticketCard(t){
   var isClosed = t.status === 'Resolved';
   var actions = '';
   if(!isClosed){
+    if(t.status === 'On Hold' && canSupervise()){
+      actions += '<button class="btn sm" onclick="event.stopPropagation();resumeTicket(\''+t.id+'\')" style="border-color:#92400E;color:#92400E">▶ Resume</button>';
+    } else if(t.status !== 'On Hold' && canSupervise()){
+      actions += '<button class="btn sm" onclick="event.stopPropagation();putOnHold(\''+t.id+'\')" style="border-color:#92400E;color:#92400E">⏸ Put on hold</button>';
+    }
     if(!t.assigned_to){
       if(canSupervise()) actions += '<button class="btn sm primary" onclick="event.stopPropagation();openAssignTicket(\''+t.id+'\')" style="animation:flash-assign 1.5s infinite">Assign ▾</button>';
     } else {
@@ -832,7 +898,7 @@ function ticketCard(t){
       if(canSupervise()){
         actions += '<button class="btn sm" onclick="event.stopPropagation();openVendorAssign(\''+t.id+'\')" style="border-color:#7C3AED;color:#7C3AED">Call vendor</button>';
       }
-      if(['technician','supervisor'].includes(session.role) && t.assigned_to===session.id){
+      if(session.role==='technician' && t.assigned_to===session.id && t.status!=='On Hold'){
         actions += '<button class="btn sm" onclick="event.stopPropagation();requestHold(\''+t.id+'\')" style="border-color:#92400E;color:#92400E">Request hold</button>';
       }
       if(canSupervise() || (isTech() && t.assigned_to===session.id)){
@@ -964,7 +1030,12 @@ function openTicket(id){
   var photoHtml = atts.length
     ? '<div class="fg"><label>Photos & Videos ('+atts.length+')</label><div class="photo-grid">'
       + atts.map(function(a){
-          if(a.file_type && a.file_type.startsWith('video/')){
+          if(!a.file_url) return '';
+          var isVid = a.file_type && a.file_type.startsWith('video/');
+          if(!/^data:/.test(a.file_url) && !/\.(jpe?g|png|gif|webp)(\?|$)/i.test(a.file_url)){
+            return '<a class="file-tile" href="'+esc(a.file_url)+'" target="_blank" rel="noopener" title="'+esc(a.caption||'')+'">'+(isVid?'🎬':(a.file_type||'').startsWith('image/')?'📷':'📎')+'<span>'+esc(a.file_name||'Open file')+'</span></a>';
+          }
+          if(isVid){
             return '<video src="'+a.file_url+'" style="width:80px;height:80px;object-fit:cover;border-radius:4px;border:1px solid var(--border);cursor:pointer" onclick="window.open(this.src)" controls></video>';
           }
           return '<img src="'+a.file_url+'" class="photo-thumb" onclick="window.open(this.src)" alt="'+a.caption+'">';
@@ -994,8 +1065,13 @@ function openTicket(id){
     if(canSupervise() || (isTech() && t.assigned_to===session.id)){
       actions += '<button class="btn sm success" onclick="closeModal();setTimeout(function(){openResolve(\''+id+'\')},100)">Resolve</button>';
     }
-    if(['technician','supervisor'].includes(session.role) && t.assigned_to===session.id){
+    if(session.role==='technician' && t.assigned_to===session.id && t.status!=='On Hold'){
       actions += '<button class="btn sm" onclick="requestHold(\''+id+'\')" style="border-color:#92400E;color:#92400E">Request Hold</button>';
+    }
+    if(canSupervise()){
+      actions += t.status==='On Hold'
+        ? '<button class="btn sm" onclick="resumeTicket(\''+id+'\')" style="border-color:#92400E;color:#92400E">▶ Resume</button>'
+        : '<button class="btn sm" onclick="putOnHold(\''+id+'\')" style="border-color:#92400E;color:#92400E">⏸ Put on hold</button>';
     }
     if(['admin','manager','supervisor','technician','superadmin'].includes(session.role)){
       actions += '<button class="btn sm" onclick="openAddExpense(\''+id+'\')">+ Expense</button>';
@@ -1146,6 +1222,27 @@ async function requestHold(ticketId){
   openTicket(ticketId);
 }
 
+async function putOnHold(ticketId){
+  var reason = prompt('Why is this on hold? (e.g. waiting for a part, vendor or approval)');
+  if(reason === null) return;
+  var ok = await dbUpdate('tickets', ticketId, {status:'On Hold', updated_at:nowISO()});
+  if(!ok){ showToast('Error updating ticket'); return; }
+  await dbInsert('comments',{id:genId('C'),ticket_id:ticketId,user_id:session.id,content:'On hold: '+(reason.trim()||'no reason given'),created_at:nowISO()});
+  tgNotifyManagers('⏸ '+ticketId+' put on hold by '+session.name+(reason?': '+reason:''));
+  closeModal(); showToast('Ticket on hold');
+  await loadData(); navTo(currentPage);
+}
+
+async function resumeTicket(ticketId){
+  var t = tickets.find(function(x){ return x.id===ticketId; });
+  var next = t && t.assigned_to ? 'In Progress' : 'Open';
+  var ok = await dbUpdate('tickets', ticketId, {status:next, updated_at:nowISO()});
+  if(!ok){ showToast('Error updating ticket'); return; }
+  await dbInsert('comments',{id:genId('C'),ticket_id:ticketId,user_id:session.id,content:'Resumed (back to '+next+')',created_at:nowISO()});
+  closeModal(); showToast('Ticket resumed');
+  await loadData(); navTo(currentPage);
+}
+
 // ============================================================
 // COMMENT
 // ============================================================
@@ -1212,8 +1309,9 @@ async function saveExpense(ticketId){
   var amt = parseFloat(document.getElementById('exp-amt').value)||0;
   if(!desc){ showToast('Please add a description'); return; }
   if(!amt){ showToast('Please enter an amount'); return; }
-  var row = {id:genId('E'),ticket_id:ticketId,added_by:session.id,description:desc,amount:amt,created_at:nowISO()};
-  await dbInsert('expenses', row);
+  var row = {id:genId('E'),ticket_id:ticketId,added_by:session.id,category:'Other',description:desc,amount:amt,date:nowISO().slice(0,10),created_at:nowISO()};
+  var savedExp = await dbInsert('expenses', row);
+  if(!savedExp){ showToast('Error saving expense'); return; }
   expenses.push(row);
   closeModal();
   showToast('Expense added');
@@ -1253,35 +1351,55 @@ function renderMyTasks(){
 // ============================================================
 // LOCATIONS
 // ============================================================
+function canLayout(){ return ['admin','superadmin','manager'].includes(session.role); }
+function layoutsFor(locId){ return layouts.filter(function(x){ return x.location_id===locId; }); }
+
 function renderLocations(){
   var canEdit=['admin','superadmin'].includes(session.role);
   var byCity={};
   cities.forEach(function(c){byCity[c.id]={city:c,locs:[]};});
-  locations.forEach(function(l){if(byCity[l.city])byCity[l.city].locs.push(l);});
+  var other={city:{id:'',name:'Other locations'},locs:[]};
+  locations.forEach(function(l){
+    if(byCity[l.city]) byCity[l.city].locs.push(l);
+    else {
+      var cm = cities.find(function(c){ return (c.name||'').toLowerCase()===String(l.city||'').toLowerCase(); });
+      (cm ? byCity[cm.id] : other).locs.push(l);
+    }
+  });
+  var groups=Object.values(byCity); if(other.locs.length) groups.push(other);
+  var withLayout=locations.filter(function(l){ return layoutsFor(l.id).length; }).length;
 
   var html2='<div class="fade-in"><div class="page-hdr"><div><div class="page-title">Locations</div>'
-    +'<div class="page-sub">'+cities.length+' cities · '+locations.length+' locations</div></div>'
+    +'<div class="page-sub">'+cities.length+' cities · '+locations.length+' locations · '+withLayout+' with a layout on file</div></div>'
     +(canEdit?'<button class="btn primary" onclick="openAddCity()">+ Add city</button>':'')+'</div>';
 
-  Object.values(byCity).forEach(function(cb){
+  groups.forEach(function(cb){
     html2+='<div style="margin-bottom:1.5rem">';
     html2+='<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">';
-    html2+='<div style="font-size:16px;font-weight:700">📍 '+cb.city.name+'</div>';
-    html2+=(canEdit?'<button class="btn sm" onclick="openAddLocation(\''+cb.city.id+'\')">+ Add location</button>':'');
+    html2+='<div style="font-size:16px;font-weight:700">📍 '+esc(cb.city.name)+'</div>';
+    html2+=(canEdit&&cb.city.id?'<button class="btn sm" onclick="openAddLocation(\''+cb.city.id+'\')">+ Add location</button>':'');
     html2+='</div>';
     cb.locs.forEach(function(l){
       var openCount=tickets.filter(function(t){return t.location_id===l.id&&t.status!=='Resolved';}).length;
       var locUser=users.find(function(u){return u.location_id===l.id;});
+      var lys=layoutsFor(l.id);
       html2+='<div class="card">'
-        +'<div style="display:flex;justify-content:space-between;align-items:center">'
+        +'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
         +'<div>'
-        +'<div style="font-weight:700">'+l.name+'</div>'
-        +'<div style="font-size:12px;color:var(--muted)">'+l.type+(locUser?' · Login: <code style="background:var(--cream);padding:1px 4px;border-radius:3px">'+locUser.email+'</code>':'')+'</div>'
+        +'<div style="font-weight:700">'+esc(l.name)+'</div>'
+        +'<div style="font-size:12px;color:var(--muted)">'+esc(l.type)+(locUser?' · Login: <code style="background:var(--cream);padding:1px 4px;border-radius:3px">'+esc(locUser.email)+'</code>':'')+'</div>'
         +'</div>'
         +'<div style="display:flex;align-items:center;gap:8px">'
         +'<span class="badge b-'+(openCount?'high':'grey')+'">'+openCount+' open</span>'
         +(canEdit?'<button class="btn xs" onclick="event.stopPropagation();deleteLocation(\''+l.id+'\')" style="background:#FEE2E2;border-color:#FCA5A5;color:#C0392B;padding:3px 8px">✕ Delete</button>':'')
-        +'</div></div></div>';
+        +'</div></div>'
+        +'<div class="layout-row"><span style="font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-size:10px">Layout</span>'
+        +(lys.length ? lys.map(function(x){
+            return '<span style="display:inline-flex;align-items:center;gap:4px"><a href="#" onclick="event.preventDefault();openLayout(\''+x.id+'\')" class="file-tile" title="'+esc((x.note?x.note+' · ':'')+'Added '+dateStr(x.created_at)+(x.uploaded_by?' by '+getUser(x.uploaded_by).name:''))+'">📐<span>'+esc(x.file_name)+'</span></a>'
+              +(canLayout()?'<button class="btn xs" title="Remove this file" onclick="deleteLayout(\''+x.id+'\')">✕</button>':'')+'</span>';
+          }).join('') : '<span style="color:var(--muted)">None on file</span>')
+        +(canLayout()?'<button class="btn xs" onclick="openUploadLayout(\''+l.id+'\')">+ Upload layout</button>':'')
+        +'</div></div>';
     });
     html2+='</div>';
   });
@@ -1289,6 +1407,49 @@ function renderLocations(){
   document.getElementById('main').innerHTML=html2+'</div>';
 }
 
+function openUploadLayout(locId){
+  var l=getLoc(locId);
+  openModal('Upload layout — '+l.name,
+    '<div class="fg"><label>File *</label><input type="file" class="inp" id="ly-file" accept="image/*,application/pdf,.pdf,.dwg,.dxf" style="padding:6px">'
+    +'<div style="font-size:11px;color:var(--muted);margin-top:4px">PDF, image or CAD file, up to 25 MB. Earlier layouts stay on file.</div></div>'
+    +'<div class="fg"><label>Note (optional)</label><input class="inp" id="ly-note" placeholder="e.g. Kitchen floor plan, revised Nov 2026"></div>'
+    +'<div class="btn-row" style="justify-content:flex-end"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="ly-btn" onclick="uploadLayout(\''+locId+'\')">Upload</button></div>'
+  );
+}
+
+async function uploadLayout(locId){
+  var f=document.getElementById('ly-file').files[0];
+  var note=(document.getElementById('ly-note').value||'').trim();
+  if(!f){ showToast('Please choose a file'); return; }
+  if(f.size>25*1024*1024){ showToast('File is over 25 MB'); return; }
+  var btn=document.getElementById('ly-btn'); if(btn.disabled) return; btn.disabled=true; btn.textContent='⏳ Uploading...';
+  var path=locId+'/'+Date.now()+'-'+f.name.replace(/[^A-Za-z0-9._-]+/g,'_');
+  var up=await supaDB.storage.from('location-layouts').upload(path,f,{contentType:f.type||'application/octet-stream',upsert:false});
+  if(up.error){ btn.disabled=false; btn.textContent='Upload'; showToast('Upload failed: '+up.error.message); return; }
+  var row={id:genId('LY'),location_id:locId,file_name:f.name,file_type:f.type||null,file_size:f.size,storage_path:path,note:note||null,uploaded_by:session.id,created_at:nowISO()};
+  var saved=await dbInsert('location_layouts',row);
+  if(!saved){ btn.disabled=false; btn.textContent='Upload'; showToast('Error saving layout'); return; }
+  layouts.unshift(row);
+  closeModal(); showToast('Layout saved'); renderLocations();
+}
+
+async function openLayout(id){
+  var x=layouts.find(function(y){ return y.id===id; }); if(!x) return;
+  var w=window.open('','_blank');
+  var r=await supaDB.storage.from('location-layouts').createSignedUrl(x.storage_path,3600);
+  if(r.error||!r.data){ if(w) w.close(); showToast('Could not open the file'); return; }
+  if(w) w.location.href=r.data.signedUrl; else window.location.href=r.data.signedUrl;
+}
+
+async function deleteLayout(id){
+  var x=layouts.find(function(y){ return y.id===id; }); if(!x) return;
+  if(!confirm('Remove the layout "'+x.file_name+'"?')) return;
+  await supaDB.storage.from('location-layouts').remove([x.storage_path]);
+  var d=await supaDB.from('location_layouts').delete().eq('id',id);
+  if(d.error){ showToast('Error removing layout'); return; }
+  layouts=layouts.filter(function(y){ return y.id!==id; });
+  showToast('Layout removed'); renderLocations();
+}
 
 async function deleteLocation(locId){
   if(!confirm('Delete this location?')) return;
@@ -1354,7 +1515,7 @@ function renderUsers(){
     return '<div class="card"><div style="display:flex;align-items:center;gap:12px">'
       +'<div class="sb-av" style="width:40px;height:40px;font-size:14px">'+initials(u.name)+'</div>'
       +'<div style="flex:1"><div style="font-weight:700">'+u.name+'</div>'
-      +'<div style="font-size:12px;color:var(--muted);margin-top:2px">'+u.username+(u.city_name?' · '+u.city_name:'')+'</div>'
+      +'<div style="font-size:12px;color:var(--muted);margin-top:2px">'+(u.email||'')+(u.city_name?' · '+u.city_name:'')+'</div>'
       +'</div>'+roleBadge(u.role)
       +(canEdit ? '<button class="btn xs" onclick="editUser(\''+u.id+'\')">⋯</button>' : '')
       +'</div></div>';
@@ -1457,8 +1618,9 @@ function renderReports(){
   var byLoc = {};
   vis.forEach(function(t){
     var l = getLoc(t.location_id);
-    if(!byLoc[l.name]) byLoc[l.name]={open:0,resolved:0,inProg:0};
-    if(t.status==='Open') byLoc[l.name].open++;
+    if(!byLoc[l.name]) byLoc[l.name]={open:0,resolved:0,inProg:0,hold:0};
+    if(t.status==='On Hold') byLoc[l.name].hold++;
+    else if(t.status==='Open') byLoc[l.name].open++;
     else if(t.status==='Resolved') byLoc[l.name].resolved++;
     else if(t.status==='In Progress') byLoc[l.name].inProg++;
   });
@@ -1477,11 +1639,12 @@ function renderReports(){
     +'<div class="metric" style="border-left-color:#2563EB"><div class="metric-label">Open</div><div class="metric-num" style="color:#2563EB">'+vis.filter(function(t){return t.status==='Open';}).length+'</div></div>'
     +'<div class="metric" style="border-left-color:#7C3AED"><div class="metric-label">In Progress</div><div class="metric-num" style="color:#7C3AED">'+vis.filter(function(t){return t.status==='In Progress';}).length+'</div></div>'
     +'<div class="metric" style="border-left-color:#059669"><div class="metric-label">Resolved</div><div class="metric-num" style="color:#059669">'+vis.filter(function(t){return t.status==='Resolved';}).length+'</div></div>'
+    +'<div class="metric" style="border-left-color:#92400E"><div class="metric-label">On Hold</div><div class="metric-num" style="color:#92400E">'+vis.filter(function(t){return t.status==='On Hold';}).length+'</div></div>'
     +'<div class="metric"><div class="metric-label">Total</div><div class="metric-num">'+vis.length+'</div></div>'
     +'</div>'
     +'<div class="card"><div style="font-weight:700;margin-bottom:12px">By location</div>'
     +Object.entries(byLoc).sort(function(a,b){return b[1].open-a[1].open;}).map(function(e){
-      return '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px"><span>'+e[0]+'</span><span><span style="color:#2563EB;font-weight:700">'+e[1].open+' open</span> · <span style="color:#7C3AED">'+e[1].inProg+' in prog</span> · <span style="color:#059669">'+e[1].resolved+' resolved</span></span></div>';
+      return '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px"><span>'+e[0]+'</span><span><span style="color:#2563EB;font-weight:700">'+e[1].open+' open</span> · <span style="color:#7C3AED">'+e[1].inProg+' in prog</span> · <span style="color:#92400E">'+e[1].hold+' on hold</span> · <span style="color:#059669">'+e[1].resolved+' resolved</span></span></div>';
     }).join('')+'</div></div>';
 }
 
@@ -1654,6 +1817,405 @@ async function rejectItem(itemId){
   if(item) item.status = 'rejected';
   showToast('Item rejected');
   renderDesign();
+}
+
+// ============================================================
+// IMPORT TRACKER SHEET (Admin, Founder, Manager)
+// ============================================================
+var IMPORT_ROLES = ['admin','founder','manager','superadmin'];
+var _imp = null;
+function canImport(){ return IMPORT_ROLES.includes(session.role); }
+
+function loadXLSXLib(){
+  return new Promise(function(res, rej){
+    if(window.XLSX) return res();
+    var s = document.createElement('script');
+    s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    s.onload = function(){ res(); };
+    s.onerror = function(){
+      // Fallback copy of the same reader
+      var s2 = document.createElement('script');
+      s2.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+      s2.onload = function(){ res(); };
+      s2.onerror = function(){ rej(new Error('Could not load the spreadsheet reader. Check your connection.')); };
+      document.head.appendChild(s2);
+    };
+    document.head.appendChild(s);
+  });
+}
+
+function renderImport(){
+  if(!canImport()){
+    document.getElementById('main').innerHTML = '<div class="empty"><div class="empty-icon">🔒</div><div class="empty-text">Only Admins, Founders and Managers can import sheets.</div></div>';
+    return;
+  }
+  var defCity = _imp ? _imp.cityId : ((cities.find(function(c){ return /mumbai/i.test(c.name); })||cities[0]||{}).id);
+  var cityOpts = cities.map(function(c){ return '<option value="'+c.id+'"'+(defCity===c.id?' selected':'')+'>'+esc(c.name)+'</option>'; }).join('');
+  document.getElementById('main').innerHTML = '<div class="fade-in">'
+    + '<div class="page-hdr"><div><div class="page-title">Import tracker sheet</div><div class="page-sub">Load tickets, updates, photos and expenses from the maintenance tracker (.xlsx)</div></div></div>'
+    + '<div class="imp-box">'
+    + '<div style="font-size:13px;color:var(--muted);margin-bottom:14px;line-height:1.5">Download the tracker from Google Sheets as Excel (File → Download → Microsoft Excel) and choose it here. Nothing is saved until you check the preview and press Save. Importing the same sheet again updates the tickets already loaded instead of adding copies, and never undoes progress made in the app (a ticket resolved here stays resolved).</div>'
+    + '<div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:10px">'
+    + '<div class="fg"><label>Tracker file (.xlsx) *</label><input type="file" class="inp" id="imp-file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="padding:6px"></div>'
+    + '<div class="fg"><label>City *</label><select class="inp" id="imp-city" onchange="var p=document.getElementById(\'imp-prefix\');if(!p.dataset.touched)p.value=defaultPrefix(this.value)">'+cityOpts+'</select></div>'
+    + '<div class="fg"><label>ID prefix</label><input class="inp" id="imp-prefix" oninput="this.dataset.touched=1" value="'+esc(_imp?_imp.prefix:defaultPrefix(defCity))+'"></div>'
+    + '</div>'
+    + '<div style="font-size:11px;color:var(--muted);margin:-6px 0 12px">The prefix keeps each sheet\'s tickets apart: T-001 in the Mumbai sheet becomes BOM-T-001. Use the same prefix every time you import the same sheet.</div>'
+    + '<button class="btn primary" id="imp-read" onclick="readImportFile()">Read sheet</button>'
+    + '</div>'
+    + '<div id="imp-preview"></div>'
+    + '</div>';
+  if(_imp) renderImportPreview();
+}
+
+function defaultPrefix(cityId){
+  var n = (getCity(cityId).name||'').toLowerCase();
+  if(n.indexOf('mumbai')>=0 || n.indexOf('bombay')>=0) return 'BOM-';
+  if(n.indexOf('delhi')>=0) return 'DEL-';
+  return n ? n.slice(0,3).toUpperCase()+'-' : 'IMP-';
+}
+
+function impNorm(s){ return String(s==null?'':s).trim().replace(/^benne\s*-\s*/i,'').replace(/\s+/g,' ').toLowerCase(); }
+
+function impSheetRows(wb, name){
+  var key = Object.keys(wb.Sheets).find(function(k){ return k.trim().toLowerCase()===name.toLowerCase(); });
+  if(!key) return null;
+  var ws = wb.Sheets[key];
+  if(!ws['!ref']) return {hdr:[], rows:[]};
+  var range = XLSX.utils.decode_range(ws['!ref']);
+  var out = [];
+  for(var r=range.s.r; r<=range.e.r; r++){
+    var row = [];
+    for(var c=range.s.c; c<=range.e.c; c++) row.push(ws[XLSX.utils.encode_cell({r:r,c:c})] || null);
+    out.push(row);
+  }
+  var hdr = (out.shift()||[]).map(function(cell){ return cell ? String(cell.v==null?'':cell.v).trim().toLowerCase() : ''; });
+  return {hdr:hdr, rows:out};
+}
+function impCol(sh, names){
+  var i, idx;
+  for(i=0;i<names.length;i++){ idx = sh.hdr.indexOf(names[i].toLowerCase()); if(idx>=0) return idx; }
+  for(i=0;i<names.length;i++){
+    var n = names[i].toLowerCase();
+    idx = sh.hdr.findIndex(function(h){ return h.indexOf(n+' (')===0 || h.indexOf(n+' ')===0 && !/ (id|type)$/.test(h); });
+    if(idx>=0) return idx;
+  }
+  return -1;
+}
+function impVal(row, idx){
+  if(idx<0) return null;
+  var c = row[idx]; if(!c || c.t==='z') return null;
+  var v = c.v;
+  if(v==null) return null;
+  if(typeof v==='string'){ v=v.trim(); return v===''?null:v; }
+  return v;
+}
+function impLink(row, idx){
+  if(idx<0) return null;
+  var c = row[idx]; if(!c) return null;
+  if(c.l && c.l.Target) return {url:c.l.Target, name:c.v!=null?String(c.v):''};
+  var m = /HYPERLINK\(\s*"([^"]+)"\s*(?:[,;]\s*"([^"]*)")?/i.exec(c.f||'');
+  if(m) return {url:m[1], name:m[2]||''};
+  if(typeof c.v==='string' && /^https?:\/\//.test(c.v.trim())) return {url:c.v.trim(), name:''};
+  return null;
+}
+// Sheet times are India time with no zone. Returns an ISO string in UTC.
+function impDate(v){
+  if(v==null||v==='') return null;
+  var ms;
+  if(typeof v==='number'){ ms = Math.round((v-25569)*86400)*1000; }
+  else {
+    var s = String(v).trim(), m;
+    if((m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s))) ms = Date.UTC(+m[1],m[2]-1,+m[3],+(m[4]||0),+(m[5]||0),+(m[6]||0));
+    else if((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:,?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(s))) ms = Date.UTC(+m[3],m[2]-1,+m[1],+(m[4]||0),+(m[5]||0),+(m[6]||0));
+    else return null;
+  }
+  return new Date(ms - 330*60000).toISOString();
+}
+function impStatus(v){
+  var s = impNorm(v);
+  if(s==='resolved'||s==='closed'||s==='done') return 'Resolved';
+  if(s==='in progress') return 'In Progress';
+  if(s==='on hold'||s==='hold') return 'On Hold';
+  return 'Open';
+}
+function impPriority(v){ var s=impNorm(v); return s==='high'?'High':s==='low'?'Low':'Medium'; }
+function impCategory(v){ var s=String(v||'').trim(); if(!s) return 'Other'; if(/^hvac\s*\/\s*ac$/i.test(s)) return 'HVAC / AC'; return s; }
+function impIdNum(id){ return String(id).trim().replace(/^[A-Za-z]+-?/,''); }
+function impFileType(name, kind){
+  var ext = String(name||'').split('.').pop().toLowerCase();
+  var map = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',heic:'image/heic',mp4:'video/mp4',mov:'video/quicktime','3gp':'video/3gpp',pdf:'application/pdf',opus:'audio/ogg',mp3:'audio/mpeg'};
+  if(map[ext]) return map[ext];
+  var k = impNorm(kind);
+  return k==='photo'?'image/jpeg':k==='video'?'video/mp4':null;
+}
+
+function impGuessUser(name){
+  var n = impNorm(name); if(!n) return '';
+  var ex = users.filter(function(u){ return impNorm(u.name)===n; });
+  if(ex.length===1) return ex[0].id;
+  var first = n.split(' ')[0];
+  var fm = users.filter(function(u){ return impNorm(u.name).split(' ')[0]===first && !['outlet','ck'].includes(u.role); });
+  return fm.length===1 ? fm[0].id : '';
+}
+function impCityMatch(l, cityId){
+  if(l.city===cityId) return true;
+  var cn = impNorm(getCity(cityId).name);
+  return !!cn && impNorm(l.city)===cn;
+}
+function impNotStated(cityId){
+  var l = locations.find(function(x){ return impCityMatch(x,cityId) && /not stated/i.test(x.name); });
+  return l ? l.id : '';
+}
+function impGuessLoc(name, cityId){
+  var n = impNorm(name);
+  var cands = locations.filter(function(l){ return impNorm(l.name)===n && impCityMatch(l,cityId); });
+  if(cands.length){
+    cands.sort(function(a,b){
+      var ta = tickets.filter(function(t){ return t.location_id===a.id; }).length, tb = tickets.filter(function(t){ return t.location_id===b.id; }).length;
+      if(tb!==ta) return tb-ta;
+      return (b.state_id?1:0)-(a.state_id?1:0);
+    });
+    return cands[0].id;
+  }
+  return impNotStated(cityId);
+}
+
+async function readImportFile(){
+  var f = document.getElementById('imp-file').files[0];
+  var cityId = document.getElementById('imp-city').value;
+  var prefix = (document.getElementById('imp-prefix').value||'').trim().toUpperCase().replace(/[^A-Z0-9-]/g,'');
+  if(!f){ showToast('Please choose the tracker file'); return; }
+  if(!cityId){ showToast('Please choose a city'); return; }
+  if(!prefix){ showToast('Please enter an ID prefix'); return; }
+  if(!/-$/.test(prefix)) prefix += '-';
+  var btn = document.getElementById('imp-read'); btn.disabled = true; btn.textContent = '⏳ Reading...';
+  try{
+    await loadXLSXLib();
+    var wb = XLSX.read(await f.arrayBuffer(), {type:'array', cellFormula:true, cellDates:false, sheetStubs:true});
+    var tk = impSheetRows(wb,'Tickets');
+    if(!tk) throw new Error('No "Tickets" tab in this file.');
+    var C = {id:impCol(tk,['ticket id']), title:impCol(tk,['title']), desc:impCol(tk,['description']), cat:impCol(tk,['category']), pri:impCol(tk,['priority']), st:impCol(tk,['status']), loc:impCol(tk,['location']), rb:impCol(tk,['raised by']), at:impCol(tk,['raised at','raised on','created']), asg:impCol(tk,['assigned to']), ven:impCol(tk,['vendor']), res:impCol(tk,['resolved at','resolved on']), rec:impCol(tk,['recurring'])};
+    if(C.id<0 || C.title<0) throw new Error('The Tickets tab needs "Ticket ID" and "Title" columns.');
+    var T = [];
+    tk.rows.forEach(function(r){
+      var id = impVal(r,C.id), title = impVal(r,C.title);
+      if(!id || !title) return;
+      T.push({id:String(id).trim(), title:String(title), desc:impVal(r,C.desc), cat:impVal(r,C.cat), pri:impVal(r,C.pri), status:impStatus(impVal(r,C.st)), loc:impVal(r,C.loc)?String(impVal(r,C.loc)):'', rb:impVal(r,C.rb)?String(impVal(r,C.rb)):'', at:impDate(impVal(r,C.at)), asg:impVal(r,C.asg)?String(impVal(r,C.asg)):'', vendor:impVal(r,C.ven), res:impDate(impVal(r,C.res)), rec:/^(yes|y|true|1)$/i.test(String(impVal(r,C.rec)||''))});
+    });
+    var U = [], up = impSheetRows(wb,'Updates');
+    if(up){
+      var CU = {id:impCol(up,['update id']), tid:impCol(up,['ticket id']), at:impCol(up,['posted at']), by:impCol(up,['posted by']), text:impCol(up,['update']), type:impCol(up,['type'])};
+      up.rows.forEach(function(r){ var id=impVal(r,CU.id), tid=impVal(r,CU.tid), text=impVal(r,CU.text); if(id&&tid&&text) U.push({id:String(id).trim(), tid:String(tid).trim(), at:impDate(impVal(r,CU.at)), by:impVal(r,CU.by)?String(impVal(r,CU.by)):'', text:String(text), type:impVal(r,CU.type)}); });
+    }
+    var A = [], noFile = 0, at = impSheetRows(wb,'Attachments');
+    if(at){
+      var CA = {id:impCol(at,['attachment id']), tid:impCol(at,['ticket id']), at:impCol(at,['posted at']), by:impCol(at,['uploaded by','posted by']), kind:impCol(at,['file type']), cap:impCol(at,['caption']), file:impCol(at,['file','link'])};
+      at.rows.forEach(function(r){
+        var id=impVal(r,CA.id), tid=impVal(r,CA.tid); if(!id||!tid) return;
+        var link = impLink(r,CA.file);
+        if(!link){ noFile++; return; }
+        A.push({id:String(id).trim(), tid:String(tid).trim(), at:impDate(impVal(r,CA.at)), by:impVal(r,CA.by)?String(impVal(r,CA.by)):'', kind:impVal(r,CA.kind), cap:impVal(r,CA.cap), url:link.url, name:link.name});
+      });
+    }
+    var E = [], noTicketExp = 0, ex = impSheetRows(wb,'Expenses');
+    if(ex){
+      var CE = {id:impCol(ex,['expense id']), tid:impCol(ex,['ticket id']), by:impCol(ex,['added by']), desc:impCol(ex,['description']), amt:impCol(ex,['amount']), date:impCol(ex,['date']), notes:impCol(ex,['notes'])};
+      ex.rows.forEach(function(r){
+        var id=impVal(r,CE.id), amt=parseFloat(impVal(r,CE.amt)); if(!id||!(amt>0)) return;
+        var tid=impVal(r,CE.tid); if(!tid){ noTicketExp++; return; }
+        E.push({id:String(id).trim(), tid:String(tid).trim(), by:impVal(r,CE.by)?String(impVal(r,CE.by)):'', desc:String(impVal(r,CE.desc)||'Expense'), amt:amt, at:impDate(impVal(r,CE.date)), notes:impVal(r,CE.notes)});
+      });
+    }
+    if(!T.length) throw new Error('No tickets found on the Tickets tab.');
+
+    // Remembered matches from earlier imports
+    var saved = {user:{}, location:{}};
+    var mm = await supaDB.from('import_mappings').select('*');
+    (mm.data||[]).forEach(function(m){ saved[m.kind][m.sheet_name] = m.target_id || ''; });
+
+    var people = {}, locNames = {};
+    function addP(n, what){ if(!n) return; people[n] = people[n] || {n:0, what:{}}; people[n].n++; people[n].what[what]=1; }
+    T.forEach(function(t){ addP(t.rb,'raised'); addP(t.asg,'assigned'); locNames[t.loc] = (locNames[t.loc]||0)+1; });
+    U.forEach(function(u){ addP(u.by,'updates'); });
+    A.forEach(function(a){ addP(a.by,'photos'); });
+    E.forEach(function(e){ addP(e.by,'expenses'); });
+    var userMap = {}, locMap = {};
+    Object.keys(people).forEach(function(n){ userMap[n] = (n in saved.user) ? saved.user[n] : impGuessUser(n); });
+    Object.keys(locNames).forEach(function(n){ locMap[n] = (n in saved.location) ? saved.location[n] : impGuessLoc(n, cityId); });
+
+    _imp = {file:f.name, cityId:cityId, prefix:prefix, T:T, U:U, A:A, E:E, noFile:noFile, noTicketExp:noTicketExp, people:people, locNames:locNames, userMap:userMap, locMap:locMap, removeMissing:false};
+    renderImportPreview();
+  } catch(e){
+    showToast(e.message||'Could not read the file');
+    console.error(e);
+  }
+  btn.disabled = false; btn.textContent = 'Read sheet';
+}
+
+function impSame(a, b){
+  if(a==null||a==='') a=null; if(b==null||b==='') b=null;
+  if(a===null||b===null) return a===b;
+  if(typeof a==='string' && typeof b==='string' && /^\d{4}-\d\d-\d\dT/.test(a) && /^\d{4}-\d\d-\d\dT/.test(b)) return new Date(a).getTime()===new Date(b).getTime();
+  if(typeof a==='number' || typeof b==='number') return Number(a)===Number(b);
+  return a===b;
+}
+function impChanged(row, ex, keys){ return keys.some(function(k){ return !impSame(row[k], ex[k]); }); }
+
+function buildImportPlan(){
+  var I = _imp, P = I.prefix, um = I.userMap, lm = I.locMap;
+  var rank = {'Open':0,'In Progress':1,'On Hold':1,'Resolved':2,'Closed':2};
+  var plan = {tickets:[], comments:[], attachments:[], expenses:[], newT:0, updT:0, sameT:0, keptApp:0, newC:0, updC:0, newA:0, updA:0, newE:0, updE:0, orphan:0, noLoc:0, remove:[]};
+  var sheetIds = {};
+  I.T.forEach(function(r){
+    var id = P+r.id; sheetIds[id] = 1;
+    var ex = tickets.find(function(t){ return t.id===id; });
+    var asg = r.asg ? (um[r.asg]||null) : null;
+    var notes = [];
+    if(/^all outlets$/i.test(r.loc.trim())) notes.push('Applies to all outlets.');
+    if(r.asg && !asg) notes.push('Assigned in chat: '+r.asg+'.');
+    if(r.vendor) notes.push('Vendor: '+r.vendor+'.');
+    var locId = lm[r.loc] || null;
+    if(!locId) plan.noLoc++;
+    var row = {id:id, title:r.title, description:(r.desc||'')+(notes.length?'\n\n'+notes.join(' '):''), category:impCategory(r.cat), priority:impPriority(r.pri), status:r.status,
+      location_id:locId, state_id:locId?(getLoc(locId).state_id||null):null, raised_by:um[r.rb]||null, raised_by_name:r.rb||'', assigned_to:asg, is_recurring:r.rec,
+      created_at:r.at||(ex?ex.created_at:nowISO()), resolved_at:r.status==='Resolved'?(r.res||(ex&&ex.resolved_at)||nowISO()):null};
+    if(ex){
+      // Never undo progress made in the app
+      var kept = false;
+      if(ex.status!==row.status && (rank[ex.status]||0) >= (rank[row.status]||0)){ row.status = ex.status; row.resolved_at = ex.resolved_at; kept = true; }
+      if(ex.assigned_to && ex.assigned_to!==row.assigned_to){ row.assigned_to = ex.assigned_to; kept = true; }
+      if(kept) plan.keptApp++;
+      if(impChanged(row, ex, ['title','description','category','priority','status','location_id','state_id','raised_by','raised_by_name','assigned_to','is_recurring','created_at','resolved_at'])){
+        row.updated_at = nowISO(); plan.tickets.push(row); plan.updT++;
+      } else plan.sameT++;
+    } else {
+      row.updated_at = row.resolved_at || row.created_at;
+      plan.tickets.push(row); plan.newT++;
+    }
+  });
+  function ticketKnown(tid){ return sheetIds[tid] || tickets.some(function(t){ return t.id===tid; }); }
+  var pre = {resolution:'Resolved: ', vendor:'Vendor: ', hold:'On hold: ', assignment:'Assigned: '};
+  I.U.forEach(function(r){
+    var tid = P+r.tid; if(!ticketKnown(tid)){ plan.orphan++; return; }
+    var id = P+'U-'+impIdNum(r.id), u = um[r.by]||null;
+    var row = {id:id, ticket_id:tid, user_id:u, content:((u||!r.by)?'':r.by+': ')+(pre[impNorm(r.type)]||'')+r.text, created_at:r.at||nowISO()};
+    var ex = comments.find(function(c){ return c.id===id; });
+    if(!ex){ plan.comments.push(row); plan.newC++; }
+    else if(impChanged(row, ex, ['ticket_id','user_id','content','created_at'])){ plan.comments.push(row); plan.updC++; }
+  });
+  I.A.forEach(function(r){
+    var tid = P+r.tid; if(!ticketKnown(tid)){ plan.orphan++; return; }
+    var id = P+'A-'+impIdNum(r.id), u = um[r.by]||null;
+    var cap = ((r.cap||r.kind||'')+((u||!r.by)?'':' Sent by '+r.by+'.')).trim();
+    var row = {id:id, ticket_id:tid, uploaded_by:u, file_name:r.name||'File', file_url:r.url, file_type:impFileType(r.name, r.kind), caption:cap, created_at:r.at||nowISO()};
+    var ex = attachments.find(function(a){ return a.id===id; });
+    if(!ex){ plan.attachments.push(row); plan.newA++; }
+    else if(impChanged(row, ex, ['ticket_id','uploaded_by','file_name','file_url','file_type','caption','created_at'])){ plan.attachments.push(row); plan.updA++; }
+  });
+  I.E.forEach(function(r){
+    var tid = P+r.tid; if(!ticketKnown(tid)){ plan.orphan++; return; }
+    var id = P+'E-'+impIdNum(r.id), u = um[r.by]||null;
+    var row = {id:id, ticket_id:tid, added_by:u, category:'Other', description:r.desc+((u||!r.by)?'':' (added by '+r.by+')')+(r.notes?' — '+r.notes:''), amount:r.amt, date:(r.at||nowISO()).slice(0,10), created_at:r.at||nowISO()};
+    var ex = expenses.find(function(e){ return e.id===id; });
+    if(!ex){ plan.expenses.push(row); plan.newE++; }
+    else if(impChanged(row, ex, ['ticket_id','added_by','description','amount','date'])){ plan.expenses.push(row); plan.updE++; }
+  });
+  plan.remove = tickets.filter(function(t){ return t.id.indexOf(P)===0 && !sheetIds[t.id]; }).map(function(t){ return t.id; });
+  return plan;
+}
+
+function renderImportPreview(){
+  var I = _imp; if(!I) return;
+  var el = document.getElementById('imp-preview'); if(!el) return;
+  var locOpts = function(sel){
+    return '<option value="">— Not matched —</option>' + cities.map(function(c){
+      var ls = locations.filter(function(l){ return impCityMatch(l,c.id); });
+      return ls.length ? '<optgroup label="'+esc(c.name)+'">'+ls.map(function(l){ return '<option value="'+l.id+'"'+(l.id===sel?' selected':'')+'>'+esc(l.name)+' ('+tickets.filter(function(t){return t.location_id===l.id;}).length+' tickets)</option>'; }).join('')+'</optgroup>' : '';
+    }).join('');
+  };
+  var userOpts = function(sel){
+    return '<option value="">No login (keep the name as text)</option>' + users.slice().sort(function(a,b){ return a.name.localeCompare(b.name); }).map(function(u){ return '<option value="'+u.id+'"'+(u.id===sel?' selected':'')+'>'+esc(u.name)+' · '+esc(roleLabel(u.role))+'</option>'; }).join('');
+  };
+  var locRows = Object.keys(I.locNames).sort().map(function(n, i){
+    return '<tr><td><strong>'+esc(n||'(blank)')+'</strong></td><td>'+I.locNames[n]+'</td><td><select class="inp" onchange="_imp.locMap[decodeURIComponent(\''+encodeURIComponent(n)+'\')]=this.value;updateImportSummary()">'+locOpts(I.locMap[n])+'</select></td></tr>';
+  }).join('');
+  var pRows = Object.keys(I.people).sort(function(a,b){ return I.people[b].n-I.people[a].n; }).map(function(n){
+    var p = I.people[n];
+    return '<tr><td><strong>'+esc(n)+'</strong></td><td style="color:var(--muted);font-size:12px">'+Object.keys(p.what).join(', ')+' ('+p.n+')</td><td><select class="inp" onchange="_imp.userMap[decodeURIComponent(\''+encodeURIComponent(n)+'\')]=this.value;updateImportSummary()">'+userOpts(I.userMap[n])+'</select></td></tr>';
+  }).join('');
+  el.innerHTML = '<div class="imp-box"><div class="imp-h">Preview: '+esc(I.file)+' → '+esc(getCity(I.cityId).name)+', IDs starting '+esc(I.prefix)+'</div><div id="imp-summary"></div></div>'
+    + '<div class="imp-box"><div class="imp-h">Outlets in the sheet</div><div style="font-size:12px;color:var(--muted);margin-bottom:8px">Check each one points at the right location in the app.</div><div style="overflow-x:auto"><table class="imp-table"><thead><tr><th>In the sheet</th><th>Tickets</th><th>Location in the app</th></tr></thead><tbody>'+locRows+'</tbody></table></div></div>'
+    + '<div class="imp-box"><div class="imp-h">People in the sheet</div><div style="font-size:12px;color:var(--muted);margin-bottom:8px">Match people who have a login. Anyone left as "No login" keeps their name on the ticket or update as text.</div><div style="overflow-x:auto"><table class="imp-table"><thead><tr><th>In the sheet</th><th>Appears in</th><th>Login in the app</th></tr></thead><tbody>'+pRows+'</tbody></table></div></div>'
+    + '<div class="imp-box"><label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer"><input type="checkbox" id="imp-remove" '+(I.removeMissing?'checked':'')+' onchange="_imp.removeMissing=this.checked;updateImportSummary()" style="margin-top:3px"><span><strong>Also remove tickets that are no longer in the sheet</strong><br><span style="color:var(--muted)">Off by default. Only tickets whose ID starts with '+esc(I.prefix)+' are touched, along with their updates, photos and expenses.</span></span></label></div>'
+    + '<div class="btn-row" style="justify-content:flex-end;margin-bottom:2rem"><button class="btn" onclick="_imp=null;renderImport()">Cancel</button><button class="btn primary" id="imp-save" onclick="saveImport()">Save to MaintenanceOS</button></div>';
+  updateImportSummary();
+}
+
+function updateImportSummary(){
+  var el = document.getElementById('imp-summary'); if(!el||!_imp) return;
+  var p = buildImportPlan();
+  var line = function(label, a, b, c){ return '<tr><td>'+label+'</td><td><strong>'+a+'</strong></td><td>'+b+'</td><td style="color:var(--muted)">'+c+'</td></tr>'; };
+  el.innerHTML = '<div style="overflow-x:auto"><table class="imp-table"><thead><tr><th></th><th>New</th><th>Updated</th><th>Unchanged</th></tr></thead><tbody>'
+    + line('Tickets', p.newT, p.updT, p.sameT)
+    + line('Updates', p.newC, p.updC, _imp.U.length-p.newC-p.updC)
+    + line('Photos / videos with a file', p.newA, p.updA, _imp.A.length-p.newA-p.updA)
+    + line('Expenses', p.newE, p.updE, _imp.E.length-p.newE-p.updE)
+    + '</tbody></table></div>'
+    + '<div style="font-size:12px;color:var(--muted);margin-top:10px;line-height:1.6">'
+    + (p.keptApp ? '• '+p.keptApp+' ticket(s) have newer progress in the app (status or assignee); the app\'s version is kept.<br>' : '')
+    + (_imp.noFile ? '• '+_imp.noFile+' photo/video row(s) have no file link and are skipped.<br>' : '')
+    + (_imp.noTicketExp ? '• '+_imp.noTicketExp+' expense row(s) have no ticket ID and are skipped.<br>' : '')
+    + (p.orphan ? '• '+p.orphan+' row(s) point at a ticket ID that isn\'t in the sheet and are skipped.<br>' : '')
+    + (p.noLoc ? '<span style="color:var(--red)">• '+p.noLoc+' ticket(s) have no matching location. Pick one below or they will be saved without a location.</span><br>' : '')
+    + (_imp.removeMissing ? '<span style="color:var(--red)">• '+p.remove.length+' ticket(s) in the app are not in the sheet and will be removed.</span><br>' : (p.remove.length ? '• '+p.remove.length+' ticket(s) starting '+esc(_imp.prefix)+' are in the app but not in the sheet; they are left alone.<br>' : ''))
+    + '</div>';
+}
+
+async function impUpsert(table, rows){
+  for(var i=0; i<rows.length; i+=100){
+    var r = await supaDB.from(table).upsert(rows.slice(i,i+100), {onConflict:'id'});
+    if(r.error) throw new Error(table+': '+r.error.message);
+  }
+}
+
+async function saveImport(){
+  if(!_imp || !canImport()) return;
+  var p = buildImportPlan();
+  var total = p.tickets.length+p.comments.length+p.attachments.length+p.expenses.length;
+  var rm = _imp.removeMissing ? p.remove : [];
+  if(!total && !rm.length){ showToast('Nothing to change — the app already matches this sheet'); return; }
+  if(rm.length && !confirm('This will permanently remove '+rm.length+' ticket(s) and their updates, photos and expenses:\n\n'+rm.slice(0,15).join(', ')+(rm.length>15?' …':'')+'\n\nContinue?')) return;
+  var btn = document.getElementById('imp-save'); btn.disabled = true; btn.textContent = '⏳ Saving...';
+  try{
+    await impUpsert('tickets', p.tickets);
+    await impUpsert('comments', p.comments);
+    await impUpsert('attachments', p.attachments);
+    await impUpsert('expenses', p.expenses);
+    if(rm.length){
+      for(var i=0; i<rm.length; i+=50){
+        var ids = rm.slice(i,i+50);
+        var steps = [['expenses','ticket_id'],['comments','ticket_id'],['attachments','ticket_id'],['tickets','id']];
+        for(var s=0; s<steps.length; s++){
+          var d = await supaDB.from(steps[s][0]).delete().in(steps[s][1], ids);
+          if(d.error) throw new Error('Removing '+steps[s][0]+': '+d.error.message);
+        }
+      }
+    }
+    var maps = [];
+    Object.keys(_imp.userMap).forEach(function(n){ maps.push({kind:'user', sheet_name:n, target_id:_imp.userMap[n]||null, updated_at:nowISO()}); });
+    Object.keys(_imp.locMap).forEach(function(n){ maps.push({kind:'location', sheet_name:n, target_id:_imp.locMap[n]||null, updated_at:nowISO()}); });
+    for(var j=0; j<maps.length; j+=100){ await supaDB.from('import_mappings').upsert(maps.slice(j,j+100), {onConflict:'kind,sheet_name'}); }
+    await loadData();
+    var msg = 'Saved: '+p.newT+' new, '+p.updT+' updated tickets'+(rm.length?', '+rm.length+' removed':'');
+    _imp = null;
+    showToast(msg);
+    document.getElementById('main').innerHTML = '<div class="fade-in"><div class="empty"><div class="empty-icon">✅</div><div class="empty-text" style="margin-bottom:16px">'+esc(msg)+'</div><div class="btn-row" style="justify-content:center"><button class="btn primary" onclick="navTo(\'tickets\')">View tickets</button><button class="btn" onclick="renderImport()">Import another</button></div></div></div>';
+  } catch(e){
+    btn.disabled = false; btn.textContent = 'Save to MaintenanceOS';
+    showToast('Import stopped: '+e.message);
+    console.error(e);
+  }
 }
 
 // ============================================================
