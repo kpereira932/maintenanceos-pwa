@@ -190,6 +190,8 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
   .overlay{padding:1rem}
   .modal{width:100%}
   .metrics{grid-template-columns:repeat(2,1fr)}
+  .dash-cols{grid-template-columns:1fr!important}
+  .metrics>.metric:nth-child(odd):last-child{grid-column:span 2}
 }
 
 /* ── ANIMATIONS ── */
@@ -197,6 +199,63 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 .spinner{width:24px;height:24px;border:3px solid var(--border);border-top-color:var(--amber);border-radius:50%;animation:spin .7s linear infinite}
 @keyframes fade-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .fade-in{animation:fade-in .2s ease}
+
+/* clickable tiles */
+.metric.tap{cursor:pointer;transition:transform .15s ease,box-shadow .15s ease,border-color .15s ease;user-select:none;-webkit-tap-highlight-color:transparent}
+.metric.tap:hover{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,.06)}
+.metric.tap:active{transform:translateY(0) scale(.98);box-shadow:none}
+.metric.tap:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.metric-hint{font-size:10px;color:var(--muted);margin-top:4px;opacity:0;transition:opacity .15s}
+.metric.tap:hover .metric-hint{opacity:1}
+@media(hover:none){.metric-hint{opacity:1}}
+.link-btn{background:none;border:none;padding:0;font-family:inherit;font-size:12px;color:var(--muted);cursor:pointer;transition:color .12s}
+.link-btn:hover{color:var(--amber-dark)}
+.sec-hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+
+/* staggered list entry */
+@keyframes rise-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.stagger>*{animation:rise-in .28s ease both}
+.stagger>*:nth-child(2){animation-delay:.03s}.stagger>*:nth-child(3){animation-delay:.06s}.stagger>*:nth-child(4){animation-delay:.09s}
+.stagger>*:nth-child(5){animation-delay:.12s}.stagger>*:nth-child(6){animation-delay:.15s}.stagger>*:nth-child(7){animation-delay:.18s}
+.stagger>*:nth-child(8){animation-delay:.21s}.stagger>*:nth-child(n+9){animation-delay:.24s}
+.ticket-card:hover{transform:translateY(-1px)}
+.ticket-card:active{transform:scale(.995)}
+
+/* modal + toast */
+@keyframes ov-in{from{opacity:0}to{opacity:1}}
+@keyframes modal-in{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+.overlay.open{animation:ov-in .18s ease}
+.overlay.open .modal{animation:modal-in .22s cubic-bezier(.2,.8,.2,1)}
+#toast{transform:translate(-50%,12px);transition:opacity .25s,transform .25s cubic-bezier(.2,.8,.2,1)}
+#toast.show{transform:translate(-50%,0)}
+
+/* status change pulse */
+@keyframes pulse-once{0%{box-shadow:0 0 0 0 rgba(200,135,58,.55)}100%{box-shadow:0 0 0 8px rgba(200,135,58,0)}}
+.pulse-once{animation:pulse-once .9s ease-out 2}
+
+/* ticket age */
+.age{display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;background:var(--surface2);color:var(--muted);white-space:nowrap}
+.age.warn{background:#FCEFD9;color:#8A5A1F}
+.age.late{background:#FBE3E0;color:var(--red)}
+.loc-filter{width:auto;min-width:180px;max-width:240px;padding:7px 28px 7px 10px;font-size:12px;background-color:#fff}
+.filter-chip{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:4px;background:#FBE3E0;color:var(--red);font-size:12px;font-weight:700;margin-bottom:12px}
+.filter-chip button{background:none;border:none;color:inherit;cursor:pointer;font-size:14px;line-height:1;padding:0}
+
+/* vendors */
+.v-row{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.v-name{font-weight:700;font-size:14px}
+.v-meta{font-size:12px;color:var(--muted);display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+.v-meta a{color:var(--blue);text-decoration:none}
+.v-stats{text-align:right;font-size:12px;color:var(--muted);white-space:nowrap}
+.v-stats strong{display:block;color:var(--charcoal);font-size:14px}
+.card.tap{cursor:pointer}
+.card.tap:hover{border-color:var(--amber)}
+.v-off{opacity:.55}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;animation-delay:0s!important;transition-duration:.01ms!important}
+  .metric.tap:hover,.ticket-card:hover{transform:none}
+}
 </style>
 </head>
 <body>
@@ -298,6 +357,7 @@ var supaDB = null;
 var isLive = false;
 var session = null;
 var currentPage = '';
+var vendors = [];
 var _reportsTab = null;
 
 // Data arrays
@@ -453,7 +513,7 @@ function doLogout(){
 async function loadData(){
   if(!isLive) return;
   try{
-    var [c, l, u, t, cm, at, ex, dl, di, ly] = await Promise.all([
+    var [c, l, u, t, cm, at, ex, dl, di, ly, vd] = await Promise.all([
       supaDB.from('cities').select('*').order('name'),
       supaDB.from('locations').select('*').order('name'),
       supaDB.from('users').select(USER_COLS).order('name'),
@@ -464,6 +524,7 @@ async function loadData(){
       supaDB.from('design_lists').select('*').order('created_at',{ascending:false}),
       supaDB.from('design_items').select('*').order('sort_order',{ascending:true}),
       supaDB.from('location_layouts').select('*').order('created_at',{ascending:false}),
+      supaDB.from('vendors').select('*').order('name'),
     ]);
     if(c.data) cities = c.data;
     if(l.data) locations = l.data;
@@ -475,6 +536,7 @@ async function loadData(){
     if(dl.data) designLists = dl.data;
     if(di.data) designItems = di.data;
     if(ly.data) layouts = ly.data;
+    if(vd && vd.data) vendors = vd.data;
   } catch(e){ console.warn('loadData error:', e.message); }
 }
 
@@ -494,6 +556,7 @@ var NAV = {
     {id:'tickets',i:'🎫',l:'Tickets'},
     {id:'locations',i:'📍',l:'Locations'},
     {id:'users',i:'👥',l:'Users & roles'},
+    {id:'vendors',i:'🧰',l:'Vendors'},
     {id:'reports',i:'📊',l:'Reports'},
     // More
     {id:'import',i:'📥',l:'Import sheet',more:true},
@@ -505,6 +568,7 @@ var NAV = {
     {id:'dashboard',i:'⊞',l:'Dashboard'},
     {id:'tickets',i:'🎫',l:'Tickets'},
     {id:'locations',i:'📍',l:'Locations'},
+    {id:'vendors',i:'🧰',l:'Vendors'},
     {id:'reports',i:'📊',l:'Reports'},
     {id:'import',i:'📥',l:'Import sheet',more:true},
     {id:'design',i:'🎨',l:'Design',more:true},
@@ -514,6 +578,7 @@ var NAV = {
     {id:'dashboard',i:'⊞',l:'Dashboard'},
     {id:'tickets',i:'🎫',l:'Tickets'},
     {id:'locations',i:'📍',l:'Locations'},
+    {id:'vendors',i:'🧰',l:'Vendors'},
     {id:'expenses',i:'💰',l:'Expenses'},
     {id:'reports',i:'📊',l:'Reports'},
     {id:'import',i:'📥',l:'Import sheet',more:true},
@@ -523,6 +588,7 @@ var NAV = {
   supervisor:[
     {id:'dashboard',i:'⊞',l:'Dashboard'},
     {id:'tickets',i:'🎫',l:'Tickets'},
+    {id:'vendors',i:'🧰',l:'Vendors'},
     {id:'expenses',i:'💰',l:'Expenses'},
     {id:'profile',i:'👤',l:'My profile',more:true},
   ],
@@ -547,6 +613,7 @@ var NAV = {
     {id:'tickets',i:'🎫',l:'Tickets'},
     {id:'users',i:'👥',l:'Users & roles'},
     {id:'locations',i:'📍',l:'Locations'},
+    {id:'vendors',i:'🧰',l:'Vendors'},
     {id:'reports',i:'📊',l:'Reports'},
     {id:'import',i:'📥',l:'Import sheet',more:true},
     {id:'design',i:'🎨',l:'Design',more:true},
@@ -634,14 +701,15 @@ function navTo(page){
     design: renderDesign,
     profile: renderProfile,
     'import': renderImport,
+    vendors: renderVendors,
   };
-  if(pages[page]) pages[page]();
+  if(pages[page]){ pages[page](); countUp(document.getElementById('main')); }
   else document.getElementById('main').innerHTML = '<div class="empty"><div class="empty-icon">🚧</div><div class="empty-text">Coming soon</div></div>';
   window.scrollTo(0,0);
 }
 
 function pageName(p){
-  var map={dashboard:'Dashboard',tickets:'Tickets','my-tasks':'My Tasks',locations:'Locations',users:'Users & Roles',reports:'Reports',expenses:'Expenses',design:'Design',profile:'My Profile','import':'Import sheet'};
+  var map={dashboard:'Dashboard',tickets:'Tickets','my-tasks':'My Tasks',locations:'Locations',users:'Users & Roles',reports:'Reports',expenses:'Expenses',design:'Design',profile:'My Profile','import':'Import sheet',vendors:'Vendors'};
   return map[p]||p;
 }
 
@@ -691,6 +759,88 @@ function roleBadge(role){
   return '<span class="badge" style="'+( colors[role]||'background:#374151;color:#fff')+'">'+roleLabel(role)+'</span>';
 }
 
+function statusBadgeFor(t){
+  var html = statusBadge(t.status);
+  if(window._pulseId === t.id){ html = html.replace('class="badge ', 'class="badge pulse-once '); }
+  return html;
+}
+function clearPulseSoon(){ if(window._pulseId){ setTimeout(function(){ window._pulseId = null; }, 50); } }
+
+// ---------- ticket age ----------
+function isActive(t){ return t.status !== 'Resolved' && t.status !== 'Closed'; }
+function ticketAgeDays(t){ return t.created_at ? Math.max(0, Math.floor((Date.now() - new Date(t.created_at).getTime()) / 86400000)) : 0; }
+function ageLevel(t){
+  if(!isActive(t)) return '';
+  var d = ticketAgeDays(t);
+  var warn = t.priority === 'High' ? 1 : 3, late = t.priority === 'High' ? 3 : 7;
+  return d >= late ? 'late' : d >= warn ? 'warn' : 'ok';
+}
+var ARCHIVE_DAYS = 30;
+function isArchived(t){
+  if(t.archived_at) return true;
+  if(t.status !== 'Resolved' && t.status !== 'Closed') return false;
+  var d = t.resolved_at || t.updated_at || t.created_at;
+  return d ? (Date.now() - new Date(d).getTime()) / 86400000 > ARCHIVE_DAYS : false;
+}
+function canArchive(){ return ['admin','manager','superadmin','founder','supervisor'].includes(session.role); }
+async function setArchived(id, on){
+  var stamp = on ? nowISO() : null;
+  var ok = await dbUpdate('tickets', id, {archived_at: stamp});
+  if(!ok){ showToast('Could not update ticket'); return; }
+  var t = tickets.find(function(x){ return x.id===id; }); if(t) t.archived_at = stamp;
+  closeModal(); showToast(on ? 'Archived' : 'Moved back to Resolved');
+  if(currentPage) navTo(currentPage);
+}
+async function archiveAllResolved(){
+  var ids = visibleTickets().filter(function(t){ return (t.status==='Resolved'||t.status==='Closed') && !isArchived(t); }).map(function(t){ return t.id; });
+  if(!ids.length) return;
+  if(!confirm('Archive all '+ids.length+' resolved tickets? You can still find them under Archived.')) return;
+  var stamp = nowISO();
+  var r = await supaDB.from('tickets').update({archived_at: stamp}).in('id', ids);
+  if(r.error){ showToast('Could not archive: '+r.error.message); return; }
+  tickets.forEach(function(t){ if(ids.indexOf(t.id) >= 0) t.archived_at = stamp; });
+  showToast(ids.length+' tickets archived');
+  renderTickets();
+}
+function isOverdue(t){ return ageLevel(t) === 'late'; }
+function ageChip(t){
+  var lv = ageLevel(t);
+  if(!lv) return '';
+  var d = ticketAgeDays(t);
+  var tip = lv === 'late' ? 'Overdue: open '+d+' days' : lv === 'warn' ? 'Getting old: open '+d+' days' : 'Open '+d+' days';
+  return '<span class="age '+(lv==='ok'?'':lv)+'" title="'+tip+'">'+(d===0?'today':d+'d')+'</span>';
+}
+
+// ---------- tile -> filtered tickets ----------
+function goTickets(status, extra){
+  window._ticketStatus = status || 'all';
+  window._ticketExtra = extra || null;
+  window._viewOverride = (ticketView() === 'board') ? 'list' : null;
+  navTo('tickets');
+}
+function tile(label, n, color, status, extra, hint){
+  var onclick = 'goTickets(\''+status+'\''+(extra?',\''+extra+'\'':'')+')';
+  return '<div class="metric tap" role="button" tabindex="0" style="border-left-color:'+color+'" onclick="'+onclick+'" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();'+onclick+'}">'
+    + '<div class="metric-label">'+label+'</div><div class="metric-num" data-n="'+n+'" style="color:'+color+'">'+n+'</div>'
+    + '<div class="metric-hint">'+(hint||'View tickets →')+'</div></div>';
+}
+function countUp(root){
+  if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  (root||document).querySelectorAll('.metric-num[data-n]').forEach(function(el){
+    var end = parseInt(el.getAttribute('data-n'),10) || 0;
+    if(end < 2) return;
+    var start = performance.now(), dur = 550;
+    el.textContent = '0';
+    function step(now){
+      var p = Math.min(1, (now - start) / dur);
+      var e = 1 - Math.pow(1 - p, 3);
+      el.textContent = Math.round(end * e);
+      if(p < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  });
+}
+
 function statusBadge(s){
   var map={Open:'b-open','In Progress':'b-progress',Resolved:'b-resolved','On Hold':'b-hold',Pending:'b-amber'};
   return '<span class="badge '+(map[s]||'b-grey')+'">'+s+'</span>';
@@ -705,7 +855,8 @@ function showToast(msg){
   var t = document.getElementById('toast');
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(function(){ t.classList.remove('show'); }, 2500);
+  clearTimeout(window._toastT);
+  window._toastT = setTimeout(function(){ t.classList.remove('show'); }, 2500);
 }
 
 function ts(iso){ return iso ? new Date(iso).toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '-'; }
@@ -765,6 +916,7 @@ async function dbUpdate(table, id, updates){
   try{
     var {error} = await supaDB.from(table).update(updates).eq('id',id);
     if(error) throw error;
+    if(table === 'tickets' && updates.status) window._pulseId = id;
     return true;
   } catch(e){ console.error('dbUpdate error:', e.message); return false; }
 }
@@ -781,32 +933,46 @@ async function fileToBase64(file){
 // ============================================================
 // DASHBOARD
 // ============================================================
+function dashPanel(vis){
+  var tab = window._dashTab || 'attention';
+  var lists = {
+    attention: {label:'Needs attention', items: vis.filter(function(t){ return t.status==='Open' && !t.assigned_to; }), go:"goTickets('Open','unassigned')", empty:'Nothing waiting for a person ✓'},
+    overdue: {label:'Overdue', items: vis.filter(isOverdue).sort(function(a,b){ return new Date(a.created_at)-new Date(b.created_at); }), go:"goTickets('all','overdue')", empty:'Nothing overdue ✓'},
+    progress: {label:'In progress', items: vis.filter(function(t){ return t.status==='In Progress'; }), go:"goTickets('In Progress')", empty:'Nothing in progress'}
+  };
+  var cur = lists[tab] || lists.attention;
+  var seg = '<div class="seg">'+Object.keys(lists).map(function(k){
+    return '<button class="'+(k===tab?'active':'')+'" onclick="window._dashTab=\''+k+'\';renderDashboard()">'+lists[k].label+' ('+lists[k].items.length+')</button>';
+  }).join('')+'</div>';
+  return '<div class="sec-hdr" style="flex-wrap:wrap;gap:8px">'+seg
+    + (cur.items.length > 6 ? '<button class="link-btn" onclick="'+cur.go+'">View all '+cur.items.length+' →</button>' : '')+'</div>'
+    + (cur.items.length ? '<div class="stagger" style="max-width:820px">'+cur.items.slice(0,6).map(function(t){ return miniTicketCard(t); }).join('')+'</div>'
+       : '<div class="empty" style="padding:1.5rem"><div class="empty-text">'+cur.empty+'</div></div>');
+}
+
 function renderDashboard(){
-  var vis = visibleTickets();
+  var vis = visibleTickets().filter(function(t){ return !isArchived(t); });
   var open = vis.filter(function(t){ return t.status==='Open'; }).length;
   var inProg = vis.filter(function(t){ return t.status==='In Progress'; }).length;
   var resolved = vis.filter(function(t){ return t.status==='Resolved'; }).length;
   var hold = vis.filter(function(t){ return t.status==='On Hold'; }).length;
   var needsAttn = vis.filter(function(t){ return t.status==='Open' && !t.assigned_to; });
   var inProgress = vis.filter(function(t){ return t.status==='In Progress'; });
+  var overdue = vis.filter(isOverdue).length;
 
   document.getElementById('main').innerHTML = '<div class="fade-in">'
     + '<div class="page-hdr"><div><div class="page-title">Dashboard</div><div class="page-sub">'+new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})+'</div></div>'
     + '<button class="btn sm" onclick="refreshPage()">↻ Refresh</button></div>'
     + '<div class="metrics">'
-    + '<div class="metric" style="border-left-color:#2563EB"><div class="metric-label">Open</div><div class="metric-num" style="color:#2563EB">'+open+'</div></div>'
-    + '<div class="metric" style="border-left-color:#7C3AED"><div class="metric-label">In Progress</div><div class="metric-num" style="color:#7C3AED">'+inProg+'</div></div>'
-    + '<div class="metric" style="border-left-color:#059669"><div class="metric-label">Resolved</div><div class="metric-num" style="color:#059669">'+resolved+'</div></div>'
-    + '<div class="metric" style="border-left-color:#92400E"><div class="metric-label">On Hold</div><div class="metric-num" style="color:#92400E">'+hold+'</div></div>'
+    + tile('Open', open, '#2563EB', 'Open')
+    + tile('In Progress', inProg, '#7C3AED', 'In Progress')
+    + tile('Resolved', resolved, '#059669', 'Resolved', null, 'Last '+ARCHIVE_DAYS+' days →')
+    + tile('On Hold', hold, '#92400E', 'On Hold')
+    + tile('Overdue', overdue, '#C0392B', 'all', 'overdue', 'Oldest first →')
     + '</div>'
-    + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;margin-bottom:1.5rem">'
-    + '<div><div style="font-size:13px;font-weight:700;color:var(--amber);margin-bottom:10px">Needs attention</div>'
-    + (needsAttn.length ? needsAttn.slice(0,5).map(function(t){ return miniTicketCard(t); }).join('') : '<div class="empty" style="padding:1.5rem"><div class="empty-text">All good ✓</div></div>')
-    + '</div>'
-    + '<div><div style="font-size:13px;font-weight:700;color:var(--purple);margin-bottom:10px">In progress</div>'
-    + (inProgress.length ? inProgress.slice(0,5).map(function(t){ return miniTicketCard(t); }).join('') : '<div class="empty" style="padding:1.5rem"><div class="empty-text">Nothing in progress</div></div>')
-    + '</div></div>'
+    + dashPanel(vis)
     + '</div>';
+  clearPulseSoon();
 }
 
 function miniTicketCard(t){
@@ -817,7 +983,7 @@ function miniTicketCard(t){
     ? '<span style="color:var(--green);font-weight:400">👤 '+assignee.name+'</span>'
     : '<span style="color:var(--red)">⚠ Unassigned</span>';
   return '<div class="ticket-card" onclick="openTicket(\''+t.id+'\')">'
-    +'<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span class="ticket-id">'+t.id+'</span>'+statusBadge(t.status)+priorityBadge(t.priority)+'</div>'
+    +'<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px"><span class="ticket-id">'+t.id+'</span>'+statusBadgeFor(t)+priorityBadge(t.priority)+ageChip(t)+'</div>'
     +'<div class="ticket-title">'+t.title+'</div>'
     +'<div class="ticket-meta">'
     +'<span>📍 '+(city.name||'')+' – '+loc.name+'</span>'
@@ -830,21 +996,59 @@ function miniTicketCard(t){
 // TICKETS
 // ============================================================
 function ticketView(){ var v = localStorage.getItem('mos_tview'); return ['cards','list','board'].includes(v) ? v : 'cards'; }
-function setTicketView(v){ localStorage.setItem('mos_tview', v); renderTickets(); }
+function setTicketView(v){ localStorage.setItem('mos_tview', v); window._viewOverride = null; renderTickets(); }
 function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function locLabel(locId){ var loc = getLoc(locId); var city = getCity(loc.city); return (city.name && city.name!=='Unknown' ? city.name+' – ' : '')+loc.name; }
 
-function renderTickets(){
-  var vis = visibleTickets();
-  var view = ticketView();
-  var statusFilter = window._ticketStatus || 'all';
-  var filtered = (statusFilter === 'all' || view === 'board') ? vis : vis.filter(function(t){ return t.status === statusFilter; });
+function ticketLocOptions(sel){
+  var html = '<option value="">All locations</option>';
+  cities.forEach(function(c){
+    var locs = locations.filter(function(l){ return l.city === c.id; }).sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+    if(!locs.length) return;
+    html += '<optgroup label="'+esc(c.name)+'"><option value="city:'+c.id+'"'+(sel==='city:'+c.id?' selected':'')+'>All of '+esc(c.name)+'</option>'
+      + locs.map(function(l){ return '<option value="loc:'+l.id+'"'+(sel==='loc:'+l.id?' selected':'')+'>'+esc(l.name)+'</option>'; }).join('')
+      + '</optgroup>';
+  });
+  var orphan = locations.filter(function(l){ return !cities.some(function(c){ return c.id === l.city; }); });
+  if(orphan.length) html += '<optgroup label="Other">'+orphan.map(function(l){ return '<option value="loc:'+l.id+'"'+(sel==='loc:'+l.id?' selected':'')+'>'+esc(l.name)+'</option>'; }).join('')+'</optgroup>';
+  return html;
+}
+function matchLoc(t, f){
+  if(!f) return true;
+  if(f.indexOf('loc:') === 0) return t.location_id === f.slice(4);
+  if(f.indexOf('city:') === 0) return getLoc(t.location_id).city === f.slice(5);
+  return true;
+}
 
-  var statuses = ['all','Open','In Progress','On Hold','Resolved'];
+function renderTickets(){
+  var locF = window._ticketLoc || '';
+  var allVis = visibleTickets().filter(function(t){ return matchLoc(t, locF); });
+  var archivedList = allVis.filter(isArchived);
+  var vis = allVis.filter(function(t){ return !isArchived(t); });
+  var view = window._viewOverride || ticketView();
+  var statusFilter = window._ticketStatus || 'all';
+  if(statusFilter === 'Archived' && view === 'board') view = 'list';
+  var extra = window._ticketExtra || null;
+  var filtered = statusFilter === 'Archived' ? archivedList.slice().sort(function(a,b){ return new Date(b.resolved_at||b.updated_at||b.created_at) - new Date(a.resolved_at||a.updated_at||a.created_at); })
+    : (statusFilter === 'all' || view === 'board') ? vis : vis.filter(function(t){ return t.status === statusFilter; });
+  var chip = '';
+  if(extra === 'overdue'){
+    filtered = filtered.filter(isOverdue).sort(function(a,b){ return new Date(a.created_at) - new Date(b.created_at); });
+    chip = '<div class="filter-chip">Overdue only, oldest first <button title="Clear" onclick="window._ticketExtra=null;renderTickets()">✕</button></div>';
+  } else if(extra === 'warn' || extra === 'ok'){
+    filtered = filtered.filter(function(t){ return ageLevel(t) === extra; }).sort(function(a,b){ return new Date(a.created_at) - new Date(b.created_at); });
+    chip = '<div class="filter-chip" style="background:var(--amber-light);color:var(--amber-dark)">'+(extra==='warn'?'Getting old':'Within limits')+', oldest first <button title="Clear" onclick="window._ticketExtra=null;renderTickets()">✕</button></div>';
+  } else if(extra === 'unassigned'){
+    filtered = filtered.filter(function(t){ return !t.assigned_to; });
+    chip = '<div class="filter-chip" style="background:var(--amber-light);color:var(--amber-dark)">Unassigned only <button title="Clear" onclick="window._ticketExtra=null;renderTickets()">✕</button></div>';
+  }
+
+  var statuses = ['all','Open','In Progress','On Hold','Resolved','Archived'];
   var tabBar = view === 'board' ? '<div></div>' : '<div class="tab-bar">'+statuses.map(function(s){
-    var count = s==='all' ? vis.length : vis.filter(function(t){ return t.status===s; }).length;
-    return '<button class="tab-btn'+(statusFilter===s?' active':'')+'" onclick="window._ticketStatus=\''+s+'\';renderTickets()">'+(s==='all'?'All':s)+' ('+count+')</button>';
+    var count = s==='all' ? vis.length : s==='Archived' ? archivedList.length : vis.filter(function(t){ return t.status===s; }).length;
+    return '<button class="tab-btn'+(statusFilter===s?' active':'')+'" onclick="window._ticketStatus=\''+s+'\';window._ticketExtra=null;renderTickets()">'+(s==='all'?'All':s)+' ('+count+')</button>';
   }).join('')+'</div>';
+  var locSel = '<select class="inp loc-filter" onchange="window._ticketLoc=this.value;renderTickets()" title="Filter by location">'+ticketLocOptions(locF)+'</select>';
   var seg = '<div class="seg">'+[['cards','▤ Cards'],['list','☰ List'],['board','▥ Board']].map(function(v){
     return '<button class="'+(view===v[0]?'active':'')+'" onclick="setTicketView(\''+v[0]+'\')">'+v[1]+'</button>';
   }).join('')+'</div>';
@@ -853,27 +1057,30 @@ function renderTickets(){
   if(!filtered.length){
     body = '<div class="empty"><div class="empty-icon">🎫</div><div class="empty-text">No tickets found</div></div>';
   } else if(view === 'list'){
-    body = '<div class="tlist"><table><thead><tr><th>ID</th><th>Title</th><th>Location</th><th>Status</th><th>Priority</th><th>Assigned to</th><th>Raised</th></tr></thead><tbody>'
+    body = '<div class="tlist"><table><thead><tr><th>ID</th><th>Title</th><th>Location</th><th>Status</th><th>Priority</th><th>Assigned to</th><th>Raised</th><th>Age</th></tr></thead><tbody class="stagger">'
       + filtered.map(function(t){
           var a = t.assigned_to ? getUser(t.assigned_to) : null;
-          return '<tr onclick="openTicket(\''+t.id+'\')"><td class="ticket-id">'+esc(t.id)+'</td><td class="t-title">'+esc(t.title)+(t.is_recurring?' 🔄':'')+'</td><td>'+esc(locLabel(t.location_id))+'</td><td>'+statusBadge(t.status)+'</td><td>'+priorityBadge(t.priority)+'</td><td>'+(a?esc(a.name):'<span style="color:var(--red)">Unassigned</span>')+'</td><td style="white-space:nowrap">'+dateStr(t.created_at)+'</td></tr>';
+          return '<tr onclick="openTicket(\''+t.id+'\')"><td class="ticket-id">'+esc(t.id)+'</td><td class="t-title">'+esc(t.title)+(t.is_recurring?' 🔄':'')+'</td><td>'+esc(locLabel(t.location_id))+'</td><td>'+statusBadgeFor(t)+'</td><td>'+priorityBadge(t.priority)+'</td><td>'+(a?esc(a.name):'<span style="color:var(--red)">Unassigned</span>')+'</td><td style="white-space:nowrap">'+dateStr(t.created_at)+'</td><td>'+ageChip(t)+'</td></tr>';
         }).join('')
       + '</tbody></table></div>';
   } else if(view === 'board'){
     body = '<div class="board">'+['Open','In Progress','On Hold','Resolved'].map(function(st){
       var col = filtered.filter(function(t){ return st==='Resolved' ? (t.status==='Resolved'||t.status==='Closed') : t.status===st; });
       return '<div class="board-col"><div class="board-col-hdr"><span>'+st+'</span><span style="color:var(--muted)">'+col.length+'</span></div>'
-        + (col.length ? col.map(function(t){ return miniTicketCard(t); }).join('') : '<div style="font-size:12px;color:var(--muted);padding:8px 4px">Nothing here</div>')
+        + (col.length ? '<div class="stagger">'+col.map(function(t){ return miniTicketCard(t); }).join('')+'</div>' : '<div style="font-size:12px;color:var(--muted);padding:8px 4px">Nothing here</div>')
         + '</div>';
     }).join('')+'</div>';
   } else {
-    body = filtered.map(function(t){ return ticketCard(t); }).join('');
+    body = '<div class="stagger">'+filtered.map(function(t){ return ticketCard(t); }).join('')+'</div>';
   }
 
   document.getElementById('main').innerHTML = '<div class="fade-in">'
     + '<div class="page-hdr"><div><div class="page-title">Tickets</div><div class="page-sub">'+filtered.length+' of '+vis.length+' tickets</div></div>'
     + '<button class="btn primary" onclick="openRaiseTicket()">+ Raise ticket</button></div>'
-    + '<div class="view-row">'+tabBar+seg+'</div>' + body + '</div>';
+    + '<div class="view-row">'+tabBar+'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+locSel+seg+'</div></div>'
+    + (statusFilter==='Resolved' && canArchive() && filtered.length ? '<div style="margin:0 0 12px"><button class="link-btn" onclick="archiveAllResolved()">Archive all '+filtered.length+' resolved →</button></div>' : '')
+    + (statusFilter==='Archived' ? '<div style="font-size:12px;color:var(--muted);margin:0 0 12px">Resolved tickets move here automatically after '+ARCHIVE_DAYS+' days, or when archived by hand.</div>' : '') + chip + body + '</div>';
+  clearPulseSoon();
 }
 
 function ticketCard(t){
@@ -908,14 +1115,15 @@ function ticketCard(t){
   }
   return '<div class="ticket-card" onclick="openTicket(\''+t.id+'\')">'
     +'<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">'
-    +'<span class="ticket-id">'+t.id+'</span>'+statusBadge(t.status)+priorityBadge(t.priority)
-    +(t.is_recurring?'<span class="badge b-amber">🔄</span>':'')+'</div>'
+    +'<span class="ticket-id">'+t.id+'</span>'+statusBadgeFor(t)+priorityBadge(t.priority)
+    +(t.is_recurring?'<span class="badge b-amber">🔄</span>':'')+ageChip(t)+'</div>'
     +'<div class="ticket-title">'+t.title+'</div>'
     +'<div class="ticket-meta">'
     +'<span>📍 '+(city.name?city.name+' – ':'')+loc.name+'</span>'
     +'<span>📅 '+dateStr(t.created_at)+'</span>'
     +(assignee?'<span style="color:var(--green);font-weight:400">👤 '+assignee.name+'</span>':'<span style="color:var(--red)">⚠ Unassigned</span>')
     +(attCount?'<span>📷 '+attCount+'</span>':'')
+    +(t.vendor_id?'<span>🧰 '+esc(getVendor(t.vendor_id).name)+'</span>':'')
     +'</div>'
     +(actions?'<div class="ticket-actions">'+actions+'</div>':'')
     +'</div>';
@@ -1045,7 +1253,7 @@ function openTicket(id){
 
   var expHtml = exps.length
     ? '<div class="fg"><label>Expenses ('+exps.length+')</label>'
-      + exps.map(function(e){ return '<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px"><span>'+e.description+'</span><span style="font-weight:700">₹'+Number(e.amount).toLocaleString()+'</span></div>'; }).join('')
+      + exps.map(function(e){ return '<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px"><span>'+esc(e.description)+(e.vendor_id?' <span style="color:var(--muted)">· '+esc(getVendor(e.vendor_id).name)+'</span>':'')+'</span><span style="font-weight:700">₹'+Number(e.amount).toLocaleString()+'</span></div>'; }).join('')
       + '<div style="text-align:right;font-weight:700;font-size:14px;padding-top:8px">Total: ₹'+exps.reduce(function(s,e){ return s+Number(e.amount); },0).toLocaleString()+'</div>'
       + '</div>'
     : '';
@@ -1062,6 +1270,7 @@ function openTicket(id){
   var actions = '';
   if(!isClosed){
     if(canSupervise()) actions += '<button class="btn sm primary" onclick="openAssignTicket(\''+id+'\')">Assign ▾</button>';
+    if(canSupervise()) actions += '<button class="btn sm" onclick="openVendorAssign(\''+id+'\')" style="border-color:#7C3AED;color:#7C3AED">'+(t.vendor_id?'Change vendor':'Call vendor')+'</button>';
     if(canSupervise() || (isTech() && t.assigned_to===session.id)){
       actions += '<button class="btn sm success" onclick="closeModal();setTimeout(function(){openResolve(\''+id+'\')},100)">Resolve</button>';
     }
@@ -1078,10 +1287,16 @@ function openTicket(id){
     }
     actions += '<button class="btn sm" onclick="openAddMedia(\''+id+'\')">+ Photo/Video</button>';
   }
+  else if(canArchive()){
+    actions += isArchived(t)
+      ? (t.archived_at ? '<button class="btn sm" onclick="setArchived(\''+id+'\', false)">Unarchive</button>' : '')
+      : '<button class="btn sm" onclick="setArchived(\''+id+'\', true)">🗄 Archive</button>';
+  }
 
   var body = '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">'
-    + statusBadge(t.status)+' '+priorityBadge(t.priority)
+    + statusBadgeFor(t)+' '+priorityBadge(t.priority)
     + (t.is_recurring ? ' <span class="badge b-amber">🔄 Recurring</span>' : '')
+    + ' ' + ageChip(t)
     + '</div>'
     + '<div style="font-size:13px;color:var(--muted);margin-bottom:14px">'+(t.description||'No description.')+'</div>'
     + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;margin-bottom:14px;background:var(--cream);border-radius:4px;padding:12px">'
@@ -1090,6 +1305,7 @@ function openTicket(id){
     + '<div><span style="color:var(--muted)">Raised by: </span><strong>'+t.raised_by_name+'</strong></div>'
     + '<div><span style="color:var(--muted)">Assigned to: </span><strong>'+(assignee?assignee.name:'Unassigned')+'</strong></div>'
     + '<div><span style="color:var(--muted)">Raised on: </span><strong>'+ts(t.created_at)+'</strong></div>'
+    + (t.vendor_id ? '<div><span style="color:var(--muted)">Vendor: </span><strong><a href="#" onclick="event.preventDefault();openVendor(\''+t.vendor_id+'\')" style="color:var(--blue)">'+esc(getVendor(t.vendor_id).name)+'</a></strong></div>' : '')
     + '</div>'
     + photoHtml
     + expHtml
@@ -1106,27 +1322,50 @@ function openTicket(id){
 // ============================================================
 
 function openVendorAssign(ticketId){
+  var t = tickets.find(function(x){ return x.id===ticketId; }) || {};
+  var cityId = getLoc(t.location_id).city || null;
   openModal('Call vendor',
-    '<div class="fg"><label>Vendor name *</label><input class="inp" id="v-name" placeholder="e.g. Sharma Electricals"></div>'
-    +'<div class="fg"><label>Phone</label><input class="inp" id="v-phone" type="tel" placeholder="98XXXXXXXX"></div>'
+    '<div class="fg"><label>Vendor *</label><select class="inp" id="v-pick" onchange="document.getElementById(\'v-new\').style.display=this.value===\'__new\'?\'block\':\'none\'">'+vendorOptions(cityId, t.vendor_id, true)+'</select>'
+    +'<div style="font-size:11px;color:var(--muted);margin-top:4px">'+(cityId?'Vendors in '+esc(getCity(cityId).name)+' are listed first':'')+'</div></div>'
+    +'<div id="v-new" style="display:none">'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div class="fg"><label>Vendor name *</label><input class="inp" id="v-name" placeholder="e.g. Sharma Electricals"></div>'
+    +'<div class="fg"><label>Phone</label><input class="inp" id="v-phone" type="tel" placeholder="98XXXXXXXX"></div></div>'
+    +'<div class="fg"><label>Trade</label><input class="inp" id="v-trade" placeholder="e.g. Plumber"></div>'
+    +'<div class="fg"><label><input type="checkbox" id="v-save" checked style="margin-right:6px">Save to the vendor directory</label></div>'
+    +'</div>'
     +'<div class="fg"><label>Notes</label><textarea class="inp" id="v-note" rows="2" placeholder="What needs to be done..."></textarea></div>'
     +'<div class="btn-row" style="justify-content:flex-end"><button class="btn" onclick="closeModal()">Cancel</button>'
     +'<button class="btn primary" style="background:#7C3AED;border-color:#7C3AED" onclick="saveVendorCall(\''+ticketId+'\')">Call vendor</button></div>'
   );
 }
 async function saveVendorCall(ticketId){
-  var name = (document.getElementById('v-name').value||'').trim();
-  if(!name){showToast('Please enter vendor name');return;}
-  var phone = (document.getElementById('v-phone').value||'').trim();
+  var pick = document.getElementById('v-pick').value;
   var note = (document.getElementById('v-note').value||'').trim();
+  var t = tickets.find(function(x){ return x.id===ticketId; }) || {};
+  var vendorId = null, name = '', phone = '';
+  if(pick === '__new'){
+    name = (document.getElementById('v-name').value||'').trim();
+    if(!name){ showToast('Please enter vendor name'); return; }
+    phone = (document.getElementById('v-phone').value||'').trim();
+    if(document.getElementById('v-save').checked){
+      var row = {id:'v'+Date.now()+Math.random().toString(36).slice(2,5), name:name, phone:phone, specialty:(document.getElementById('v-trade').value||'').trim(), city_id:getLoc(t.location_id).city||null, active:true, created_at:nowISO()};
+      var saved = await dbInsert('vendors', row);
+      if(saved){ vendors.push(saved); vendorId = saved.id; }
+    }
+  } else if(pick){
+    var v = getVendor(pick); vendorId = v.id; name = v.name; phone = v.phone || '';
+  } else { showToast('Please pick a vendor'); return; }
   var msg = 'Vendor called: '+name+(phone?' ('+phone+')':'')+(note?' — '+note:'');
   await dbInsert('comments',{id:genId('C'),ticket_id:ticketId,user_id:session.id,content:msg,created_at:nowISO()});
-  await dbUpdate('tickets',ticketId,{status:'In Progress',updated_at:nowISO()});
-  var t=tickets.find(function(x){return x.id===ticketId;});
-  if(t)t.status='In Progress';
+  var upd = {updated_at:nowISO()};
+  if(vendorId) upd.vendor_id = vendorId;
+  if(t.status === 'Open') upd.status = 'In Progress';
+  await dbUpdate('tickets',ticketId,upd);
   tgNotifyManagers('📞 Vendor called for '+ticketId+': '+name+(phone?' '+phone:''));
-  closeModal();showToast('Vendor logged');
-  await loadData();renderTickets();
+  closeModal();
+  showToast('Vendor added to ticket');
+  await loadData();
+  if(currentPage) navTo(currentPage);
 }
 function openAssignTicket(ticketId){
   var techOptions = users.filter(function(u){ return u.role==='technician'; })
@@ -1299,6 +1538,7 @@ function openAddExpense(ticketId){
   openModal('Add expense',
     '<div class="fg"><label>Description *</label><input class="inp" id="exp-desc" placeholder="e.g. Spare parts, Labour"></div>'
     +'<div class="fg"><label>Amount (₹) *</label><input class="inp" id="exp-amt" type="number" placeholder="0"></div>'
+    +'<div class="fg"><label>Paid to vendor</label><select class="inp" id="exp-vendor">'+vendorOptions(getLoc((tickets.find(function(x){return x.id===ticketId;})||{}).location_id).city, (tickets.find(function(x){return x.id===ticketId;})||{}).vendor_id, false)+'</select></div>'
     +'<div class="fg"><label>Receipt / Proof</label><input type="file" class="inp" id="exp-file" accept="image/*" style="padding:6px"></div>'
     +'<div class="btn-row" style="justify-content:flex-end"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveExpense(\''+ticketId+'\')">Save expense</button></div>'
   );
@@ -1309,7 +1549,7 @@ async function saveExpense(ticketId){
   var amt = parseFloat(document.getElementById('exp-amt').value)||0;
   if(!desc){ showToast('Please add a description'); return; }
   if(!amt){ showToast('Please enter an amount'); return; }
-  var row = {id:genId('E'),ticket_id:ticketId,added_by:session.id,category:'Other',description:desc,amount:amt,date:nowISO().slice(0,10),created_at:nowISO()};
+  var row = {id:genId('E'),ticket_id:ticketId,added_by:session.id,category:'Other',description:desc,amount:amt,date:nowISO().slice(0,10),created_at:nowISO(),vendor_id:(document.getElementById('exp-vendor').value||null)};
   var savedExp = await dbInsert('expenses', row);
   if(!savedExp){ showToast('Error saving expense'); return; }
   expenses.push(row);
@@ -1636,11 +1876,11 @@ function renderReports(){
   document.getElementById('main').innerHTML = '<div class="fade-in"><div class="page-hdr"><div><div class="page-title">Reports</div><div class="page-sub">All insights in one place</div></div></div>'
     +tabBar
     +'<div class="metrics">'
-    +'<div class="metric" style="border-left-color:#2563EB"><div class="metric-label">Open</div><div class="metric-num" style="color:#2563EB">'+vis.filter(function(t){return t.status==='Open';}).length+'</div></div>'
-    +'<div class="metric" style="border-left-color:#7C3AED"><div class="metric-label">In Progress</div><div class="metric-num" style="color:#7C3AED">'+vis.filter(function(t){return t.status==='In Progress';}).length+'</div></div>'
-    +'<div class="metric" style="border-left-color:#059669"><div class="metric-label">Resolved</div><div class="metric-num" style="color:#059669">'+vis.filter(function(t){return t.status==='Resolved';}).length+'</div></div>'
-    +'<div class="metric" style="border-left-color:#92400E"><div class="metric-label">On Hold</div><div class="metric-num" style="color:#92400E">'+vis.filter(function(t){return t.status==='On Hold';}).length+'</div></div>'
-    +'<div class="metric"><div class="metric-label">Total</div><div class="metric-num">'+vis.length+'</div></div>'
+    +tile('Open', vis.filter(function(t){return t.status==='Open';}).length, '#2563EB', 'Open')
+    +tile('In Progress', vis.filter(function(t){return t.status==='In Progress';}).length, '#7C3AED', 'In Progress')
+    +tile('Resolved', vis.filter(function(t){return t.status==='Resolved';}).length, '#059669', 'Resolved')
+    +tile('On Hold', vis.filter(function(t){return t.status==='On Hold';}).length, '#92400E', 'On Hold')
+    +tile('Total', vis.length, 'var(--amber)', 'all')
     +'</div>'
     +'<div class="card"><div style="font-weight:700;margin-bottom:12px">By location</div>'
     +Object.entries(byLoc).sort(function(a,b){return b[1].open-a[1].open;}).map(function(e){
@@ -1655,7 +1895,7 @@ function reportsBack(){
 function renderExpenses(){
   document.getElementById('main').innerHTML = '<div class="fade-in">'+reportsBack()
     +'<div class="page-hdr"><div><div class="page-title">Expenses</div><div class="page-sub">'+expenses.length+' entries</div></div></div>'
-    +(expenses.length ? expenses.map(function(e){ return '<div class="card"><div style="display:flex;justify-content:space-between"><div><div style="font-weight:700">'+e.description+'</div><div style="font-size:12px;color:var(--muted)">Ticket '+e.ticket_id+' · '+dateStr(e.created_at)+'</div></div><div style="font-weight:700;font-size:16px">₹'+Number(e.amount).toLocaleString()+'</div></div></div>'; }).join('')
+    +(expenses.length ? expenses.map(function(e){ return '<div class="card"><div style="display:flex;justify-content:space-between"><div><div style="font-weight:700">'+e.description+'</div><div style="font-size:12px;color:var(--muted)">Ticket '+e.ticket_id+(e.vendor_id?' · '+esc(getVendor(e.vendor_id).name):'')+' · '+dateStr(e.created_at)+'</div></div><div style="font-weight:700;font-size:16px">₹'+Number(e.amount).toLocaleString()+'</div></div></div>'; }).join('')
     : '<div class="empty"><div class="empty-icon">💰</div><div class="empty-text">No expenses logged yet</div></div>')
     +'</div>';
 }
@@ -1664,8 +1904,13 @@ function renderSLA(){
   var vis = visibleTickets().filter(function(t){ return t.status!=='Resolved'; });
   document.getElementById('main').innerHTML = '<div class="fade-in">'+reportsBack()
     +'<div class="page-hdr"><div><div class="page-title">SLA Tracker</div><div class="page-sub">'+vis.length+' active tickets</div></div></div>'
-    +'<div class="metrics"><div class="metric" style="border-left-color:#059669"><div class="metric-label">Within SLA</div><div class="metric-num" style="color:#059669">'+vis.length+'</div></div></div>'
-    +(vis.map(function(t){ return miniTicketCard(t); }).join('')||'<div class="empty"><div class="empty-text">All clear</div></div>')
+    +'<div class="metrics">'
+    +tile('Within limits', vis.filter(function(t){return ageLevel(t)==='ok';}).length, '#059669', 'all', 'ok')
+    +tile('Getting old', vis.filter(function(t){return ageLevel(t)==='warn';}).length, '#8A5A1F', 'all', 'warn')
+    +tile('Overdue', vis.filter(isOverdue).length, '#C0392B', 'all', 'overdue', 'Oldest first →')
+    +'</div>'
+    +'<div style="font-size:12px;color:var(--muted);margin-bottom:12px">Amber after 3 days and red after 7 (High priority: 1 and 3 days).</div>'
+    +(vis.length ? '<div class="stagger">'+vis.slice().sort(function(a,b){ return new Date(a.created_at)-new Date(b.created_at); }).slice(0,60).map(function(t){ return miniTicketCard(t); }).join('')+'</div>' : '<div class="empty"><div class="empty-text">All clear</div></div>')
     +'</div>';
 }
 
@@ -1683,6 +1928,218 @@ function renderRecurringTab(){
     +'<div class="page-hdr"><div><div class="page-title">Recurring Issues</div><div class="page-sub">'+rec.length+' flagged</div></div></div>'
     +(rec.length ? rec.map(function(t){ return miniTicketCard(t); }).join('') : '<div class="empty"><div class="empty-icon">🔄</div><div class="empty-text">No recurring issues flagged</div></div>')
     +'</div>';
+}
+
+// ============================================================
+// VENDORS
+// ============================================================
+function getVendor(id){ return vendors.find(function(v){ return v.id===id; }) || {name:'Unknown vendor'}; }
+function canEditVendors(){ return ['admin','superadmin','manager','founder'].includes(session.role); }
+function vendorLabel(v){ return v.name + (v.specialty ? ' — '+v.specialty : ''); }
+function vendorOptions(cityId, selectedId, allowNew){
+  var act = vendors.filter(function(v){ return v.active !== false || v.id === selectedId; })
+    .slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||''); });
+  function opts(list){ return list.map(function(v){ return '<option value="'+esc(v.id)+'"'+(v.id===selectedId?' selected':'')+'>'+esc(vendorLabel(v))+'</option>'; }).join(''); }
+  var here = cityId ? act.filter(function(v){ return v.city_id === cityId; }) : [];
+  var rest = cityId ? act.filter(function(v){ return v.city_id !== cityId; }) : act;
+  var html = '<option value="">'+(allowNew?'Select a vendor':'No vendor')+'</option>';
+  if(allowNew) html += '<option value="__new">+ New vendor (not in the list)</option>';
+  if(here.length) html += '<optgroup label="'+esc(getCity(cityId).name)+'">'+opts(here)+'</optgroup>';
+  if(rest.length) html += '<optgroup label="'+(here.length?'Other vendors':'All vendors')+'">'+opts(rest)+'</optgroup>';
+  return html;
+}
+function vendorStats(id){
+  var tk = tickets.filter(function(t){ return t.vendor_id === id; });
+  var ex = expenses.filter(function(e){ return e.vendor_id === id; });
+  return {tickets:tk, expenses:ex, spend:ex.reduce(function(s,e){ return s+Number(e.amount||0); },0)};
+}
+
+function renderVendors(){
+  var city = window._vendorCity || 'all';
+  var showOff = !!window._vendorShowOff;
+  var list = vendors.filter(function(v){
+    if(!showOff && v.active === false) return false;
+    if(city === 'all') return true;
+    if(city === 'none') return !v.city_id;
+    return v.city_id === city;
+  }).slice().sort(function(a,b){ return (a.specialty||'zzz').localeCompare(b.specialty||'zzz') || (a.name||'').localeCompare(b.name||''); });
+  var tabs = [['all','All']].concat(cities.map(function(c){ return [c.id, c.name]; })).concat([['none','City not set']]);
+  var tabBar = '<div class="tab-bar">'+tabs.map(function(tb){
+    var n = vendors.filter(function(v){ if(!showOff && v.active===false) return false; return tb[0]==='all' ? true : tb[0]==='none' ? !v.city_id : v.city_id===tb[0]; }).length;
+    return '<button class="tab-btn'+(city===tb[0]?' active':'')+'" onclick="window._vendorCity=\''+tb[0]+'\';renderVendors()">'+esc(tb[1])+' ('+n+')</button>';
+  }).join('')+'</div>';
+  var edit = canEditVendors();
+  var rows = list.map(function(v){
+    var st = vendorStats(v.id);
+    var hay = [v.name, v.specialty, v.contact_person, v.area, v.phone, v.notes].join(' ').toLowerCase();
+    return '<div class="card tap'+(v.active===false?' v-off':'')+'" data-hay="'+esc(hay)+'" onclick="openVendor(\''+v.id+'\')"><div class="v-row"><div style="min-width:0">'
+      + '<div class="v-name">'+esc(v.name)+(v.active===false?' <span class="badge b-grey">Hidden</span>':'')+'</div>'
+      + '<div class="v-meta">'
+      + (v.specialty?'<span>🔧 '+esc(v.specialty)+'</span>':'')
+      + (v.contact_person?'<span>👤 '+esc(v.contact_person)+'</span>':'')
+      + (v.phone?'<a href="tel:'+esc(String(v.phone).replace(/[^0-9+]/g,''))+'" onclick="event.stopPropagation()">📞 '+esc(v.phone)+'</a>':'')
+      + (v.area?'<span>📍 '+esc(v.area)+'</span>':'')
+      + (v.city_id?'<span>'+esc(getCity(v.city_id).name)+'</span>':'<span style="color:var(--amber-dark)">City not set</span>')
+      + '</div></div>'
+      + '<div class="v-stats"><strong>'+st.tickets.length+'</strong>tickets'+(st.spend?'<br>₹'+st.spend.toLocaleString():'')+'</div>'
+      + '</div></div>';
+  }).join('');
+  document.getElementById('main').innerHTML = '<div class="fade-in">'
+    + '<div class="page-hdr"><div><div class="page-title">Vendors</div><div class="page-sub">'+list.length+' vendors</div></div>'
+    + (edit ? '<div class="btn-row"><button class="btn" onclick="openVendorImport()">📥 Import list</button><button class="btn primary" onclick="openVendorForm()">+ Add vendor</button></div>' : '')
+    + '</div>'
+    + tabBar
+    + '<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><input class="inp" id="v-search" placeholder="Search name, trade, area or phone" style="max-width:360px" oninput="filterVendors(this.value)">'
+    + '<label style="font-size:12px;color:var(--muted)"><input type="checkbox" '+(showOff?'checked':'')+' onchange="window._vendorShowOff=this.checked;renderVendors()" style="margin-right:4px">Show hidden</label></div>'
+    + (rows ? '<div class="stagger" id="v-list">'+rows+'</div><div id="v-none" class="empty" style="display:none"><div class="empty-text">No vendor matches that search</div></div>'
+            : '<div class="empty"><div class="empty-icon">🧰</div><div class="empty-text">No vendors here yet'+(edit?'. Add one or import a list.':'')+'</div></div>')
+    + '</div>';
+}
+function filterVendors(q){
+  q = (q||'').toLowerCase().trim();
+  var shown = 0;
+  document.querySelectorAll('#v-list > .card').forEach(function(el){
+    var ok = !q || el.getAttribute('data-hay').indexOf(q) >= 0;
+    el.style.display = ok ? '' : 'none';
+    if(ok) shown++;
+  });
+  var none = document.getElementById('v-none'); if(none) none.style.display = shown ? 'none' : 'block';
+}
+
+function openVendor(id){
+  var v = getVendor(id);
+  if(!v.id){ showToast('Vendor not found'); return; }
+  var st = vendorStats(id);
+  var info = [['Trade', v.specialty], ['City', v.city_id ? getCity(v.city_id).name : 'Not set'], ['Contact person', v.contact_person], ['Phone', v.phone], ['Area', v.area], ['Email', v.email], ['GSTIN', v.gstin]]
+    .filter(function(x){ return x[1]; })
+    .map(function(x){ return '<div><span style="color:var(--muted)">'+x[0]+': </span><strong>'+(x[0]==='Phone'?'<a href="tel:'+esc(String(x[1]).replace(/[^0-9+]/g,''))+'" style="color:var(--blue)">'+esc(x[1])+'</a>':esc(x[1]))+'</strong></div>'; }).join('');
+  openModal(v.name,
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;margin-bottom:14px;background:var(--cream);border-radius:4px;padding:12px">'+info+'</div>'
+    + (v.notes ? '<div style="font-size:13px;color:var(--muted);margin-bottom:14px">'+esc(v.notes)+'</div>' : '')
+    + '<div class="metrics" style="margin-bottom:14px"><div class="metric"><div class="metric-label">Tickets</div><div class="metric-num">'+st.tickets.length+'</div></div><div class="metric"><div class="metric-label">Spend</div><div class="metric-num">₹'+st.spend.toLocaleString()+'</div></div></div>'
+    + (st.tickets.length ? '<div class="fg"><label>Tickets</label>'+st.tickets.map(function(t){ return miniTicketCard(t); }).join('')+'</div>' : '')
+    + (st.expenses.length ? '<div class="fg"><label>Expenses</label>'+st.expenses.map(function(e){ return '<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px"><span>'+esc(e.description)+' <span style="color:var(--muted)">· '+esc(e.ticket_id||'')+' · '+dateStr(e.created_at)+'</span></span><strong>₹'+Number(e.amount).toLocaleString()+'</strong></div>'; }).join('')+'</div>' : '')
+    + '<div class="btn-row" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="closeModal()">Close</button>'
+    + (canEditVendors() ? '<button class="btn primary" onclick="openVendorForm(\''+id+'\')">Edit</button>' : '')
+    + '</div>');
+}
+
+function openVendorForm(id){
+  var v = id ? getVendor(id) : {active:true, city_id: (window._vendorCity && window._vendorCity!=='all' && window._vendorCity!=='none') ? window._vendorCity : ''};
+  var cityOpts = '<option value="">Not set</option>'+cities.map(function(c){ return '<option value="'+c.id+'"'+(v.city_id===c.id?' selected':'')+'>'+esc(c.name)+'</option>'; }).join('');
+  function f(idA, label, val, ph, type){ return '<div class="fg"><label>'+label+'</label><input class="inp" id="'+idA+'" '+(type?'type="'+type+'" ':'')+'value="'+esc(val||'')+'" placeholder="'+(ph||'')+'"></div>'; }
+  openModal(id ? 'Edit vendor' : 'Add vendor',
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
+    + f('vf-name','Name *',v.name,'e.g. Sharma Electricals')
+    + '<div class="fg"><label>City</label><select class="inp" id="vf-city">'+cityOpts+'</select></div>'
+    + f('vf-trade','Trade',v.specialty,'e.g. Plumber, AC, Electrician')
+    + f('vf-contact','Contact person',v.contact_person,'')
+    + f('vf-phone','Phone',v.phone,'98XXXXXXXX','tel')
+    + f('vf-area','Area covered',v.area,'e.g. Bandra, Juhu')
+    + f('vf-email','Email',v.email,'')
+    + f('vf-gst','GSTIN',v.gstin,'')
+    + '</div>'
+    + '<div class="fg"><label>Notes</label><textarea class="inp" id="vf-notes" rows="2">'+esc(v.notes||'')+'</textarea></div>'
+    + '<div class="fg"><label><input type="checkbox" id="vf-active" '+(v.active!==false?'checked':'')+' style="margin-right:6px">Active (untick to hide from lists)</label></div>'
+    + '<div class="btn-row" style="justify-content:flex-end"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="saveVendor('+(id?'\''+id+'\'':'null')+')">Save</button></div>');
+}
+async function saveVendor(id){
+  function val(x){ return (document.getElementById(x).value||'').trim(); }
+  var row = {name:val('vf-name'), city_id:val('vf-city')||null, specialty:val('vf-trade'), contact_person:val('vf-contact'), phone:val('vf-phone'), area:val('vf-area'), email:val('vf-email'), gstin:val('vf-gst'), notes:val('vf-notes'), active:document.getElementById('vf-active').checked};
+  if(!row.name){ showToast('Please enter a name'); return; }
+  var ok;
+  if(id){ ok = await dbUpdate('vendors', id, row); if(ok) Object.assign(getVendor(id), row); }
+  else {
+    row.id = 'v'+Date.now()+Math.random().toString(36).slice(2,5); row.created_at = nowISO();
+    var saved = await dbInsert('vendors', row); ok = !!saved; if(saved) vendors.push(saved);
+  }
+  if(!ok){ showToast('Could not save vendor'); return; }
+  closeModal(); showToast('Vendor saved'); renderVendors();
+}
+
+// ---------- import ----------
+var VENDOR_COLS = [
+  ['name', ['name','vendor','vendor name','company','firm','shop']],
+  ['specialty', ['trade','specialty','speciality','category','work','service','type']],
+  ['contact_person', ['contact person','contact','person','owner']],
+  ['phone', ['phone','mobile','number','phone number','contact number','mobile number','whatsapp']],
+  ['area', ['area','areas','area covered','location','locality']],
+  ['city', ['city']],
+  ['email', ['email','e-mail','mail']],
+  ['gstin', ['gst','gstin','gst number']],
+  ['notes', ['notes','note','remarks','comments']],
+];
+function downloadVendorTemplate(){
+  var csv = 'Name,Trade,Contact person,Phone,Area covered,City,Email,GSTIN,Notes\n';
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
+  a.download = 'vendor-list-template.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+function openVendorImport(){
+  var cityOpts = '<option value="">Use the City column</option>'+cities.map(function(c){ return '<option value="'+c.id+'">'+esc(c.name)+'</option>'; }).join('');
+  openModal('Import vendor list',
+    '<div style="font-size:13px;color:var(--muted);margin-bottom:12px">Upload an Excel or CSV sheet with one vendor per row. Columns it understands: Name, Trade, Contact person, Phone, Area covered, City, Email, GSTIN, Notes. Only Name is required. <a href="#" onclick="event.preventDefault();downloadVendorTemplate()" style="color:var(--blue)">Download a blank sheet</a></div>'
+    + '<div class="fg"><label>File (.xlsx or .csv) *</label><input type="file" class="inp" id="vi-file" accept=".xlsx,.xls,.csv" style="padding:6px" onchange="previewVendorImport()"></div>'
+    + '<div class="fg"><label>City for this list</label><select class="inp" id="vi-city" onchange="previewVendorImport()">'+cityOpts+'</select></div>'
+    + '<div id="vi-preview"></div>'
+    + '<div class="btn-row" style="justify-content:flex-end"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="vi-go" disabled onclick="runVendorImport()">Import</button></div>');
+}
+function normKey(s){ return String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
+function normPhone(s){ return String(s||'').replace(/[^0-9]/g,'').slice(-10); }
+function cityFromText(txt){
+  var k = normKey(txt); if(!k) return null;
+  if(/bom|bombay|mumbai/.test(k)) k = 'mumbai';
+  if(/del|ncr|gurgaon|gurugram|noida/.test(k)) k = 'delhi';
+  var c = cities.find(function(c){ return normKey(c.name) === k; });
+  return c ? c.id : null;
+}
+async function previewVendorImport(){
+  var fileEl = document.getElementById('vi-file'), box = document.getElementById('vi-preview'), go = document.getElementById('vi-go');
+  window._vendorImport = null; go.disabled = true;
+  if(!fileEl.files.length){ box.innerHTML = ''; return; }
+  box.innerHTML = '<div style="font-size:12px;color:var(--muted);margin-bottom:12px">Reading…</div>';
+  try{
+    await loadXLSXLib();
+    var buf = await fileEl.files[0].arrayBuffer();
+    var wb = XLSX.read(buf, {type:'array'});
+    var ws = wb.Sheets[wb.SheetNames[0]];
+    var grid = XLSX.utils.sheet_to_json(ws, {header:1, defval:'', raw:false});
+    var hIdx = grid.findIndex(function(r){ return r.some(function(c){ return ['name','vendor','vendor name'].includes(normKey(c)); }); });
+    if(hIdx < 0){ box.innerHTML = '<div class="filter-chip">Could not find a Name column in the first sheet.</div>'; return; }
+    var hdr = grid[hIdx].map(normKey), map = {};
+    VENDOR_COLS.forEach(function(col){ var i = hdr.findIndex(function(h){ return col[1].includes(h); }); if(i >= 0) map[col[0]] = i; });
+    var defCity = document.getElementById('vi-city').value || null;
+    var seen = {}; vendors.forEach(function(v){ seen[normKey(v.name)+'|'+normPhone(v.phone)] = 1; });
+    var rows = [], dup = 0, noCity = 0;
+    grid.slice(hIdx+1).forEach(function(r){
+      function g(k){ return map[k] !== undefined ? String(r[map[k]]||'').trim() : ''; }
+      var name = g('name'); if(!name) return;
+      var key = normKey(name)+'|'+normPhone(g('phone'));
+      if(seen[key]){ dup++; return; } seen[key] = 1;
+      var cid = defCity || cityFromText(g('city'));
+      if(!cid) noCity++;
+      rows.push({name:name, specialty:g('specialty'), contact_person:g('contact_person'), phone:g('phone'), area:g('area'), email:g('email'), gstin:g('gstin'), notes:g('notes'), city_id:cid, active:true});
+    });
+    window._vendorImport = rows;
+    box.innerHTML = '<div class="imp-box"><div class="imp-h">'+rows.length+' new vendors ready'+(dup?', '+dup+' already in the list will be skipped':'')+'</div>'
+      + (noCity ? '<div style="font-size:12px;color:var(--amber-dark);margin-bottom:8px">'+noCity+' have no city. Pick a city above or they will show under "City not set".</div>' : '')
+      + rows.slice(0,8).map(function(v){ return '<div style="font-size:12px;padding:4px 0;border-bottom:1px solid var(--border)"><strong>'+esc(v.name)+'</strong> '+esc([v.specialty, v.phone, v.city_id?getCity(v.city_id).name:''].filter(Boolean).join(' · '))+'</div>'; }).join('')
+      + (rows.length > 8 ? '<div style="font-size:12px;color:var(--muted);padding-top:6px">and '+(rows.length-8)+' more</div>' : '')
+      + '</div>';
+    go.disabled = !rows.length;
+  } catch(e){ box.innerHTML = '<div class="filter-chip">Could not read that file: '+esc(e.message)+'</div>'; }
+}
+async function runVendorImport(){
+  var rows = window._vendorImport || [];
+  if(!rows.length) return;
+  var go = document.getElementById('vi-go'); go.disabled = true; go.textContent = 'Importing…';
+  var stamp = Date.now();
+  rows = rows.map(function(r, i){ return Object.assign({id:'v'+(stamp+i)+Math.random().toString(36).slice(2,5), created_at:nowISO()}, r); });
+  var res = await supaDB.from('vendors').insert(rows).select();
+  if(res.error){ showToast('Import failed: '+res.error.message); go.disabled = false; go.textContent = 'Import'; return; }
+  vendors = vendors.concat(res.data || []);
+  closeModal(); showToast(rows.length+' vendors imported'); renderVendors();
 }
 
 // ============================================================
