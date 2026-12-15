@@ -251,6 +251,8 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 .card.tap{cursor:pointer}
 .card.tap:hover{border-color:var(--amber)}
 .v-off{opacity:.55}
+.req-banner{display:block;width:100%;text-align:left;background:var(--amber-light);border:1px solid var(--amber-border);color:var(--amber-dark);font-family:inherit;font-weight:700;font-size:13px;padding:10px 14px;border-radius:var(--radius);margin-bottom:12px;cursor:pointer;animation:rise-in .3s ease}
+.req-banner:hover{background:rgba(200,135,58,.16)}
 
 
 /* dashboard v2 */
@@ -309,6 +311,7 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 <!-- LOGIN -->
 <div id="auth" style="display:flex;align-items:center;justify-content:center;min-height:100vh;padding:1rem">
   <div style="background:#fff;border-radius:4px;padding:2.5rem 2rem;width:100%;max-width:400px;border:1px solid var(--border)">
+    <div id="auth-login">
     <div style="text-align:center;margin-bottom:2rem">
       <div style="font-family:'Lora',serif;font-size:28px;font-weight:400;text-transform:none;color:var(--amber)">benne</div>
       <div style="font-size:11px;color:var(--muted);letter-spacing:.1em;text-transform:uppercase;margin-top:2px">MaintenanceOS</div>
@@ -324,6 +327,9 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
     </div>
     <div id="l-err" style="display:none;background:#FDECEA;color:#C0392B;border-radius:4px;padding:9px 12px;font-size:13px;margin-bottom:12px"></div>
     <button class="btn primary" style="width:100%;justify-content:center;padding:11px" onclick="doLogin()">Sign in</button>
+    <div style="text-align:center;margin-top:16px;font-size:13px;color:var(--muted)">New here? <a href="#" onclick="event.preventDefault();showRequestForm()" style="color:var(--amber-dark);font-weight:700">Request access</a></div>
+    </div>
+    <div id="auth-req" style="display:none"></div>
   </div>
 </div>
 
@@ -436,6 +442,96 @@ function setSyncStatus(live){
 }
 
 // ============================================================
+// ACCESS REQUESTS
+// ============================================================
+var REQ_ROLES = [['technician','Technician'],['supervisor','Supervisor'],['outlet','Outlet login'],['ck','Central kitchen login'],['design-poc','Design team']];
+async function showRequestForm(){
+  if(!supaDB){ await initDB(); }
+  var box = document.getElementById('auth-req');
+  var cs = [], ls = [];
+  try{
+    var r1 = await supaDB.from('cities').select('id,name').order('name'); cs = r1.data || [];
+    var r2 = await supaDB.from('locations').select('id,name,city').order('name'); ls = r2.data || [];
+  }catch(e){}
+  window._reqLocs = ls; window._reqCities = cs;
+  box.innerHTML = '<div style="text-align:center;margin-bottom:1.5rem"><div style="font-family:\'Lora\',serif;font-size:28px;font-weight:400;color:var(--amber)">benne</div><div style="font-size:13px;color:var(--muted);margin-top:4px">Request access to MaintenanceOS</div></div>'
+    + '<div class="fg"><label>Full name *</label><input class="inp" id="rq-name" autocomplete="name"></div>'
+    + '<div class="fg"><label>Phone</label><input class="inp" id="rq-phone" type="tel" placeholder="98XXXXXXXX"></div>'
+    + '<div class="fg"><label>Choose a login name *</label><input class="inp" id="rq-login" autocomplete="username" placeholder="e.g. rahul.k"></div>'
+    + '<div class="fg"><label>Choose a password * (6+ characters)</label><input class="inp" id="rq-pass" type="password" autocomplete="new-password"></div>'
+    + '<div class="fg"><label>Role *</label><select class="inp" id="rq-role">'+REQ_ROLES.map(function(r){ return '<option value="'+r[0]+'">'+r[1]+'</option>'; }).join('')+'</select></div>'
+    + '<div class="fg"><label>City *</label><select class="inp" id="rq-city" onchange="fillReqLocs()"><option value="">Select city</option>'+cs.map(function(c){ return '<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>'; }).join('')+'</select></div>'
+    + '<div class="fg"><label>Outlet / location</label><select class="inp" id="rq-loc"><option value="">Not specific to one location</option></select></div>'
+    + '<div id="rq-err" style="display:none;background:#FDECEA;color:#C0392B;border-radius:4px;padding:9px 12px;font-size:13px;margin-bottom:12px"></div>'
+    + '<button class="btn primary" id="rq-go" style="width:100%;justify-content:center;padding:11px" onclick="submitAccessRequest()">Send request</button>'
+    + '<div style="text-align:center;margin-top:14px;font-size:13px"><a href="#" onclick="event.preventDefault();hideRequestForm()" style="color:var(--muted)">← Back to sign in</a></div>';
+  document.getElementById('auth-login').style.display = 'none';
+  box.style.display = 'block';
+  box.classList.remove('fade-in'); void box.offsetWidth; box.classList.add('fade-in');
+}
+function fillReqLocs(){
+  var c = document.getElementById('rq-city').value;
+  var ls = (window._reqLocs||[]).filter(function(l){ return l.city === c; });
+  document.getElementById('rq-loc').innerHTML = '<option value="">Not specific to one location</option>'+ls.map(function(l){ return '<option value="'+esc(l.id)+'">'+esc(l.name)+'</option>'; }).join('');
+}
+function hideRequestForm(){
+  document.getElementById('auth-req').style.display = 'none';
+  document.getElementById('auth-login').style.display = 'block';
+}
+async function submitAccessRequest(){
+  function v(x){ return (document.getElementById(x).value||'').trim(); }
+  var err = document.getElementById('rq-err'); err.style.display = 'none';
+  var cityId = v('rq-city');
+  if(!v('rq-name') || !v('rq-login') || !v('rq-pass') || !cityId){ err.textContent = 'Please fill in all the fields marked *.'; err.style.display = 'block'; return; }
+  var city = (window._reqCities||[]).find(function(c){ return c.id === cityId; }) || {};
+  var btn = document.getElementById('rq-go'); btn.disabled = true; btn.textContent = 'Sending…';
+  var r = await supaDB.rpc('mos_request_access', {p_name:v('rq-name'), p_phone:v('rq-phone'), p_login:v('rq-login').toLowerCase(), p_pass:document.getElementById('rq-pass').value, p_role:v('rq-role'), p_city:city.name||'', p_location:v('rq-loc')});
+  btn.disabled = false; btn.textContent = 'Send request';
+  if(r.error || r.data !== 'ok'){ err.textContent = r.error ? 'Could not send: '+r.error.message : r.data; err.style.display = 'block'; return; }
+  document.getElementById('auth-req').innerHTML = '<div class="fade-in" style="text-align:center;padding:1rem 0"><div style="font-size:36px;margin-bottom:8px">✓</div><div style="font-weight:700;font-size:16px;margin-bottom:6px">Request sent</div><div style="font-size:13px;color:var(--muted);margin-bottom:18px">An approver will check it soon. Once approved, sign in with the login and password you just chose.</div><button class="btn" onclick="hideRequestForm()">Back to sign in</button></div>';
+}
+
+// approver side
+var pendingRequests = [], isApprover = false;
+async function loadRequests(){
+  if(!supaDB || !session) return;
+  try{
+    var a = await supaDB.rpc('mos_is_approver', {p_actor:session.id});
+    isApprover = !!a.data;
+    if(!isApprover){ pendingRequests = []; return; }
+    var r = await supaDB.rpc('mos_pending_requests', {p_actor:session.id});
+    pendingRequests = r.data || [];
+  }catch(e){ pendingRequests = []; }
+}
+function requestsBanner(){
+  if(!isApprover || !pendingRequests.length) return '';
+  return '<button class="req-banner" onclick="window._userRole=\'requests\';navTo(\'users\')">👋 '+pendingRequests.length+' access request'+(pendingRequests.length>1?'s':'')+' waiting for approval →</button>';
+}
+function renderRequestsList(){
+  if(!pendingRequests.length) return '<div class="empty"><div class="empty-icon">✓</div><div class="empty-text">No requests waiting</div></div>';
+  var roleOpts = function(cur){ return [['technician','Technician'],['supervisor','Supervisor'],['outlet','Outlet login'],['ck','Central kitchen login'],['design-poc','Design team'],['tech-manager','Tech manager'],['manager','Manager'],['welfare','Welfare']].map(function(r){ return '<option value="'+r[0]+'"'+(r[0]===cur?' selected':'')+'>'+r[1]+'</option>'; }).join(''); };
+  return '<div class="stagger">'+pendingRequests.map(function(q){
+    var locOpts = '<option value="">No specific location</option>'+locations.map(function(l){ var c = getCity(l.city); return '<option value="'+l.id+'"'+(l.id===q.location_id?' selected':'')+'>'+esc(c.name)+' – '+esc(l.name)+'</option>'; }).join('');
+    return '<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><div style="font-weight:700">'+esc(q.name)+'</div>'
+      + '<div style="font-size:12px;color:var(--muted);margin-top:2px">Login: <code>'+esc(q.login)+'</code>'+(q.phone?' · 📞 '+esc(q.phone):'')+(q.city_name?' · '+esc(q.city_name):'')+' · asked '+dateStr(q.created_at)+'</div></div></div>'
+      + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px"><div class="fg" style="margin:0"><label>Role</label><select class="inp" id="rq-role-'+q.id+'">'+roleOpts(q.role)+'</select></div>'
+      + '<div class="fg" style="margin:0"><label>Location</label><select class="inp" id="rq-loc-'+q.id+'">'+locOpts+'</select></div></div>'
+      + '<div class="btn-row" style="justify-content:flex-end;margin-top:10px"><button class="btn" onclick="decideRequest(\''+q.id+'\',false)">Reject</button><button class="btn success" onclick="decideRequest(\''+q.id+'\',true)">✓ Approve</button></div></div>';
+  }).join('')+'</div>';
+}
+async function decideRequest(id, approve){
+  if(!approve && !confirm('Reject this request?')) return;
+  var role = (document.getElementById('rq-role-'+id)||{}).value || '';
+  var loc = (document.getElementById('rq-loc-'+id)||{}).value || '';
+  var city = loc ? getCity(getLoc(loc).city).name : '';
+  var r = await supaDB.rpc('mos_decide_request', {p_actor:session.id, p_id:id, p_approve:approve, p_role:role, p_location:loc, p_city:city});
+  if(r.error || r.data !== 'ok'){ showToast(r.error ? r.error.message : r.data); return; }
+  showToast(approve ? 'Approved. They can sign in now.' : 'Request rejected');
+  await loadRequests(); await loadData();
+  renderUsers();
+}
+
+// ============================================================
 // AUTH
 // ============================================================
 async function doLogin(){
@@ -454,7 +550,12 @@ async function doLogin(){
     // Checked on the server; the password never comes back to the page
     var {data, error} = await supaDB.rpc('mos_login', {p_email:user, p_pass:pass});
     if(error) throw error;
-    if(!data || !data.length){ showErr('Invalid username or password'); return; }
+    if(!data || !data.length){
+      var st = await supaDB.rpc('mos_request_status', {p_login:user});
+      if(st.data === 'pending'){ showErr('Your access request is waiting for approval. You can sign in once it is approved.'); return; }
+      if(st.data === 'rejected'){ showErr('Your access request was not approved. Please speak to your manager.'); return; }
+      showErr('Invalid username or password'); return;
+    }
     await loginSuccess(data[0]);
   } catch(e){ showErr('Login failed: '+e.message); }
 }
@@ -574,6 +675,7 @@ async function loadData(){
     if(di.data) designItems = di.data;
     if(ly.data) layouts = ly.data;
     if(vd && vd.data) vendors = vd.data;
+    await loadRequests();
   } catch(e){ console.warn('loadData error:', e.message); }
 }
 
@@ -1057,6 +1159,7 @@ function renderDashboard(){
   document.getElementById('main').innerHTML = '<div class="fade-in">'
     + '<div class="page-hdr"><div><div class="page-title">Dashboard</div><div class="page-sub">'+new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})+'</div></div>'
     + '<div style="display:flex;gap:8px;align-items:center">'+citySeg+'<button class="btn sm" onclick="refreshPage()">↻</button></div></div>'
+    + requestsBanner()
     + '<div class="d-stats">'
     + stat(act.length, 'active', '', go('all'))
     + stat(waiting.length, 'waiting for someone', waiting.length?'amber':'', go('Open','unassigned'))
@@ -1911,10 +2014,13 @@ async function saveLoc(cityId){
 function renderUsers(){
   var canEdit = ['admin','superadmin','founder'].includes(session.role);
   var roleFilter = window._userRole || 'all';
+  if(roleFilter === 'requests' && !isApprover) roleFilter = 'all';
   var filtered = roleFilter==='all' ? users : users.filter(function(u){ return u.role===roleFilter; });
   var roles = ['all','admin','founder','manager','supervisor','technician','design-manager','design-poc'];
+  if(isApprover) roles.push('requests');
   var tabBar = '<div class="tab-bar">'+roles.map(function(r){
-    return '<button class="tab-btn'+(roleFilter===r?' active':'')+'" onclick="window._userRole=\''+r+'\';renderUsers()">'+roleLabel(r)+'</button>';
+    var lbl = r === 'requests' ? 'Requests ('+pendingRequests.length+')' : roleLabel(r);
+    return '<button class="tab-btn'+(roleFilter===r?' active':'')+'" onclick="window._userRole=\''+r+'\';renderUsers()">'+lbl+'</button>';
   }).join('')+'</div>';
 
   var cards = filtered.map(function(u){
@@ -1929,7 +2035,7 @@ function renderUsers(){
 
   document.getElementById('main').innerHTML = '<div class="fade-in"><div class="page-hdr"><div><div class="page-title">Users & Roles</div><div class="page-sub">'+users.length+' users</div></div>'
     +(canEdit ? '<button class="btn primary" onclick="openAddUser()">+ Add user</button>' : '')+'</div>'
-    +tabBar+cards+'</div>';
+    +tabBar+(roleFilter === 'requests' ? renderRequestsList() : cards)+'</div>';
 }
 
 function openAddUser(){
