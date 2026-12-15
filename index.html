@@ -771,6 +771,7 @@ function isActive(t){ return t.status !== 'Resolved' && t.status !== 'Closed'; }
 function ticketAgeDays(t){ return t.created_at ? Math.max(0, Math.floor((Date.now() - new Date(t.created_at).getTime()) / 86400000)) : 0; }
 function ageLevel(t){
   if(!isActive(t)) return '';
+  if(t.status === 'On Hold') return 'ok';
   var d = ticketAgeDays(t);
   var warn = t.priority === 'High' ? 1 : 3, late = t.priority === 'High' ? 3 : 7;
   return d >= late ? 'late' : d >= warn ? 'warn' : 'ok';
@@ -871,8 +872,8 @@ function ticketComments(tid){ return comments.filter(function(c){ return c.ticke
 function ticketAttachments(tid){ return attachments.filter(function(a){ return a.ticket_id===tid; }); }
 function ticketExpenses(tid){ return expenses.filter(function(e){ return e.ticket_id===tid; }); }
 
-function canManage(){ return ['admin','manager','superadmin'].includes(session.role); }
-function canSupervise(){ return ['admin','manager','supervisor','superadmin'].includes(session.role); }
+function canManage(){ return ['admin','manager','superadmin','founder'].includes(session.role); }
+function canSupervise(){ return ['admin','manager','supervisor','superadmin','founder'].includes(session.role); }
 function isReadOnly(){ return session.role === 'founder'; }
 function isTech(){ return session.role === 'technician'; }
 
@@ -1099,7 +1100,7 @@ function ticketCard(t){
     if(!t.assigned_to){
       if(canSupervise()) actions += '<button class="btn sm primary" onclick="event.stopPropagation();openAssignTicket(\''+t.id+'\')" style="animation:flash-assign 1.5s infinite">Assign ▾</button>';
     } else {
-      if(['admin','manager','superadmin'].includes(session.role)){
+      if(['admin','manager','superadmin','founder'].includes(session.role)){
         actions += '<button class="btn sm" onclick="event.stopPropagation();openAssignTicket(\''+t.id+'\')" style="border-color:var(--amber);color:var(--amber-dark)">Reassign tech</button>';
       }
       if(canSupervise()){
@@ -1270,6 +1271,7 @@ function openTicket(id){
   var actions = '';
   if(!isClosed){
     if(canSupervise()) actions += '<button class="btn sm primary" onclick="openAssignTicket(\''+id+'\')">Assign ▾</button>';
+    if(canSupervise()) actions += '<button class="btn sm" onclick="openEditTicket(\''+id+'\')">✎ Edit details</button>';
     if(canSupervise()) actions += '<button class="btn sm" onclick="openVendorAssign(\''+id+'\')" style="border-color:#7C3AED;color:#7C3AED">'+(t.vendor_id?'Change vendor':'Call vendor')+'</button>';
     if(canSupervise() || (isTech() && t.assigned_to===session.id)){
       actions += '<button class="btn sm success" onclick="closeModal();setTimeout(function(){openResolve(\''+id+'\')},100)">Resolve</button>';
@@ -1282,12 +1284,13 @@ function openTicket(id){
         ? '<button class="btn sm" onclick="resumeTicket(\''+id+'\')" style="border-color:#92400E;color:#92400E">▶ Resume</button>'
         : '<button class="btn sm" onclick="putOnHold(\''+id+'\')" style="border-color:#92400E;color:#92400E">⏸ Put on hold</button>';
     }
-    if(['admin','manager','supervisor','technician','superadmin'].includes(session.role)){
+    if(['admin','manager','supervisor','technician','superadmin','founder'].includes(session.role)){
       actions += '<button class="btn sm" onclick="openAddExpense(\''+id+'\')">+ Expense</button>';
     }
     actions += '<button class="btn sm" onclick="openAddMedia(\''+id+'\')">+ Photo/Video</button>';
   }
   else if(canArchive()){
+    if(canSupervise()) actions += '<button class="btn sm" onclick="openEditTicket(\''+id+'\')">✎ Edit details</button>';
     actions += isArchived(t)
       ? (t.archived_at ? '<button class="btn sm" onclick="setArchived(\''+id+'\', false)">Unarchive</button>' : '')
       : '<button class="btn sm" onclick="setArchived(\''+id+'\', true)">🗄 Archive</button>';
@@ -1315,6 +1318,54 @@ function openTicket(id){
        : '<div style="text-align:right;margin-top:12px"><button class="btn" onclick="closeModal()">Close</button></div>');
 
   openModal(id+' — '+t.title, body);
+}
+
+function openEditTicket(id){
+  var t = tickets.find(function(x){ return x.id===id; });
+  if(!t) return;
+  var locOptions = locations.map(function(l){ var c = getCity(l.city); return '<option value="'+l.id+'"'+(l.id===t.location_id?' selected':'')+'>'+esc(c.name)+' – '+esc(l.name)+'</option>'; }).join('');
+  var cats = ['Electrical','Plumbing','HVAC / AC','Kitchen Equipment','Civil','Furniture','IT / AV','Gas & Appliances','Other'];
+  if(t.category && cats.indexOf(t.category) < 0) cats.unshift(t.category);
+  function sel(idA, list, cur){ return '<select class="inp" id="'+idA+'">'+list.map(function(x){ return '<option'+(x===cur?' selected':'')+'>'+esc(x)+'</option>'; }).join('')+'</select>'; }
+  var techs = users.filter(function(u){ return ['technician','supervisor','manager','admin'].includes(u.role); });
+  openModal('Edit '+id,
+    '<div class="fg"><label>Title *</label><input class="inp" id="et-title" value="'+esc(t.title)+'"></div>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'
+    +'<div class="fg"><label>Location</label><select class="inp" id="et-loc">'+locOptions+'</select></div>'
+    +'<div class="fg"><label>Category</label>'+sel('et-cat', cats, t.category)+'</div>'
+    +'<div class="fg"><label>Priority</label>'+sel('et-pri', ['High','Medium','Low'], t.priority)+'</div>'
+    +'<div class="fg"><label>Status</label>'+sel('et-status', ['Open','In Progress','On Hold','Resolved'], t.status)+'</div>'
+    +'<div class="fg"><label>Assigned to</label><select class="inp" id="et-assign"><option value="">Unassigned</option>'+techs.map(function(u){ return '<option value="'+u.id+'"'+(u.id===t.assigned_to?' selected':'')+'>'+esc(u.name)+'</option>'; }).join('')+'</select></div>'
+    +'<div class="fg"><label>Vendor</label><select class="inp" id="et-vendor">'+vendorOptions(getLoc(t.location_id).city, t.vendor_id, false)+'</select></div>'
+    +'</div>'
+    +'<div class="fg"><label><input type="checkbox" id="et-rec" '+(t.is_recurring?'checked':'')+' style="margin-right:6px">Recurring issue</label></div>'
+    +'<div class="fg"><label>Description</label><textarea class="inp" id="et-desc" rows="4">'+esc(t.description||'')+'</textarea></div>'
+    +'<div class="btn-row" style="justify-content:flex-end"><button class="btn" onclick="openTicket(\''+id+'\')">Cancel</button><button class="btn primary" onclick="saveEditTicket(\''+id+'\')">Save changes</button></div>');
+}
+async function saveEditTicket(id){
+  var t = tickets.find(function(x){ return x.id===id; });
+  function v(x){ return (document.getElementById(x).value||'').trim(); }
+  var upd = {title:v('et-title'), location_id:v('et-loc'), category:v('et-cat'), priority:v('et-pri'), status:v('et-status'), assigned_to:v('et-assign')||null, vendor_id:v('et-vendor')||null, is_recurring:document.getElementById('et-rec').checked, description:v('et-desc')};
+  if(!upd.title){ showToast('Title cannot be empty'); return; }
+  var changes = [];
+  if(upd.status !== t.status) changes.push('status '+t.status+' → '+upd.status);
+  if(upd.priority !== t.priority) changes.push('priority '+t.priority+' → '+upd.priority);
+  if((upd.assigned_to||'') !== (t.assigned_to||'')) changes.push('assignee → '+(upd.assigned_to ? getUser(upd.assigned_to).name : 'Unassigned'));
+  if(upd.location_id !== t.location_id) changes.push('location → '+getLoc(upd.location_id).name);
+  if(upd.title !== t.title || upd.description !== (t.description||'') || upd.category !== t.category || (upd.vendor_id||'') !== (t.vendor_id||'') || upd.is_recurring !== !!t.is_recurring) changes.push('details');
+  if(!changes.length){ openTicket(id); return; }
+  if(upd.status === 'Resolved' && t.status !== 'Resolved') upd.resolved_at = nowISO();
+  if(upd.status !== 'Resolved') upd.archived_at = null;
+  upd.updated_at = nowISO();
+  var ok = await dbUpdate('tickets', id, upd);
+  if(!ok){ showToast('Could not save changes'); return; }
+  if(upd.status === t.status) window._pulseId = null;
+  Object.assign(t, upd);
+  await dbInsert('comments',{id:genId('C'),ticket_id:id,user_id:session.id,content:'Edited: '+changes.join(', '),created_at:nowISO()});
+  showToast('Ticket updated');
+  await loadData();
+  if(currentPage) navTo(currentPage);
+  openTicket(id);
 }
 
 // ============================================================
@@ -1591,11 +1642,19 @@ function renderMyTasks(){
 // ============================================================
 // LOCATIONS
 // ============================================================
-function canLayout(){ return ['admin','superadmin','manager'].includes(session.role); }
+function canLayout(){ return ['admin','superadmin','manager','founder'].includes(session.role); }
 function layoutsFor(locId){ return layouts.filter(function(x){ return x.location_id===locId; }); }
 
+function goLocTickets(locId){
+  window._ticketLoc = 'loc:'+locId;
+  window._ticketStatus = 'all';
+  window._ticketExtra = null;
+  window._viewOverride = null;
+  navTo('tickets');
+}
+
 function renderLocations(){
-  var canEdit=['admin','superadmin'].includes(session.role);
+  var canEdit=['admin','superadmin','founder'].includes(session.role);
   var byCity={};
   cities.forEach(function(c){byCity[c.id]={city:c,locs:[]};});
   var other={city:{id:'',name:'Other locations'},locs:[]};
@@ -1620,20 +1679,20 @@ function renderLocations(){
     html2+=(canEdit&&cb.city.id?'<button class="btn sm" onclick="openAddLocation(\''+cb.city.id+'\')">+ Add location</button>':'');
     html2+='</div>';
     cb.locs.forEach(function(l){
-      var openCount=tickets.filter(function(t){return t.location_id===l.id&&t.status!=='Resolved';}).length;
+      var openCount=tickets.filter(function(t){return t.location_id===l.id&&isActive(t);}).length;
       var locUser=users.find(function(u){return u.location_id===l.id;});
       var lys=layoutsFor(l.id);
-      html2+='<div class="card">'
+      html2+='<div class="card tap" title="Open this location\'s tickets" onclick="goLocTickets(\''+l.id+'\')">'
         +'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
         +'<div>'
         +'<div style="font-weight:700">'+esc(l.name)+'</div>'
         +'<div style="font-size:12px;color:var(--muted)">'+esc(l.type)+(locUser?' · Login: <code style="background:var(--cream);padding:1px 4px;border-radius:3px">'+esc(locUser.email)+'</code>':'')+'</div>'
         +'</div>'
         +'<div style="display:flex;align-items:center;gap:8px">'
-        +'<span class="badge b-'+(openCount?'high':'grey')+'">'+openCount+' open</span>'
+        +'<span class="badge b-'+(openCount?'high':'grey')+'">'+openCount+' active →</span>'
         +(canEdit?'<button class="btn xs" onclick="event.stopPropagation();deleteLocation(\''+l.id+'\')" style="background:#FEE2E2;border-color:#FCA5A5;color:#C0392B;padding:3px 8px">✕ Delete</button>':'')
         +'</div></div>'
-        +'<div class="layout-row"><span style="font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-size:10px">Layout</span>'
+        +'<div class="layout-row" onclick="event.stopPropagation()"><span style="font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-size:10px">Layout</span>'
         +(lys.length ? lys.map(function(x){
             return '<span style="display:inline-flex;align-items:center;gap:4px"><a href="#" onclick="event.preventDefault();openLayout(\''+x.id+'\')" class="file-tile" title="'+esc((x.note?x.note+' · ':'')+'Added '+dateStr(x.created_at)+(x.uploaded_by?' by '+getUser(x.uploaded_by).name:''))+'">📐<span>'+esc(x.file_name)+'</span></a>'
               +(canLayout()?'<button class="btn xs" title="Remove this file" onclick="deleteLayout(\''+x.id+'\')">✕</button>':'')+'</span>';
@@ -2053,7 +2112,7 @@ async function saveVendor(id){
     row.id = 'v'+Date.now()+Math.random().toString(36).slice(2,5); row.created_at = nowISO();
     var saved = await dbInsert('vendors', row); ok = !!saved; if(saved) vendors.push(saved);
   }
-  if(!ok){ showToast('Could not save vendor'); return; }
+  if(!ok){ showToast('Could not save vendor. Please try again.'); return; }
   closeModal(); showToast('Vendor saved'); renderVendors();
 }
 
