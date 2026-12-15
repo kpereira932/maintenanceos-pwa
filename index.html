@@ -607,6 +607,7 @@ var NAV = {
     {id:'locations',i:'📍',l:'Locations'},
     {id:'vendors',i:'🧰',l:'Vendors'},
     {id:'reports',i:'📊',l:'Reports'},
+    {id:'users',i:'👥',l:'Users & logins',more:true},
     {id:'import',i:'📥',l:'Import sheet',more:true},
     {id:'design',i:'🎨',l:'Design',more:true},
     {id:'profile',i:'👤',l:'My profile',more:true},
@@ -1908,7 +1909,7 @@ async function saveLoc(cityId){
 // USERS
 // ============================================================
 function renderUsers(){
-  var canEdit = ['admin','superadmin'].includes(session.role);
+  var canEdit = ['admin','superadmin','founder'].includes(session.role);
   var roleFilter = window._userRole || 'all';
   var filtered = roleFilter==='all' ? users : users.filter(function(u){ return u.role===roleFilter; });
   var roles = ['all','admin','founder','manager','supervisor','technician','design-manager','design-poc'];
@@ -1920,9 +1921,9 @@ function renderUsers(){
     return '<div class="card"><div style="display:flex;align-items:center;gap:12px">'
       +'<div class="sb-av" style="width:40px;height:40px;font-size:14px">'+initials(u.name)+'</div>'
       +'<div style="flex:1"><div style="font-weight:700">'+u.name+'</div>'
-      +'<div style="font-size:12px;color:var(--muted);margin-top:2px">'+(u.email||'')+(u.city_name?' · '+u.city_name:'')+'</div>'
+      +'<div style="font-size:12px;color:var(--muted);margin-top:2px">Login: <code style="background:var(--cream);padding:1px 4px;border-radius:3px">'+esc(u.email||'')+'</code>'+(u.city_name?' · '+esc(u.city_name):'')+'</div>'
       +'</div>'+roleBadge(u.role)
-      +(canEdit ? '<button class="btn xs" onclick="editUser(\''+u.id+'\')">⋯</button>' : '')
+      +(canEdit ? '<button class="btn xs" onclick="editUser(\''+u.id+'\')">Edit · reset password</button>' : '')
       +'</div></div>';
   }).join('') || '<div class="empty"><div class="empty-icon">👥</div><div class="empty-text">No users found</div></div>';
 
@@ -1986,7 +1987,7 @@ function editUser(userId){
   var u = getUser(userId);
   openModal('Edit user — '+u.name,
     '<div class="fg"><label>Role</label><select class="inp" id="eu-role"><option value="technician"'+(u.role==='technician'?' selected':'')+'>Technician</option><option value="supervisor"'+(u.role==='supervisor'?' selected':'')+'>Supervisor</option><option value="manager"'+(u.role==='manager'?' selected':'')+'>Manager</option><option value="admin"'+(u.role==='admin'?' selected':'')+'>Admin</option><option value="founder"'+(u.role==='founder'?' selected':'')+'>Founder</option><option value="design-poc"'+(u.role==='design-poc'?' selected':'')+'>Design POC</option><option value="design-manager"'+(u.role==='design-manager'?' selected':'')+'>Design Manager</option></select></div>'
-    +'<div class="fg"><label>New password (leave blank to keep)</label><input class="inp" id="eu-pass" type="password" placeholder="New password"></div>'
+    +'<div class="fg"><label>Reset password (leave blank to keep the current one)</label><input class="inp" id="eu-pass" type="text" autocomplete="off" placeholder="Type a new temporary password"><div style="font-size:11px;color:var(--muted);margin-top:4px">Passwords can\'t be viewed. Set a new one here and share it with the person directly.</div></div>'
     +'<div class="btn-row" style="justify-content:flex-end"><button class="btn danger" onclick="disableUser(\''+userId+'\')">Disable</button><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="updateUser(\''+userId+'\')">Save</button></div>'
   );
 }
@@ -1998,8 +1999,8 @@ async function updateUser(userId){
   if(pass) updates.pass = pass;
   await dbUpdate('users', userId, updates);
   var u = users.find(function(x){ return x.id===userId; });
-  if(u){ u.role=role; if(pass) u.pass=pass; }
-  closeModal(); showToast('User updated'); renderUsers();
+  if(u){ u.role=role; }
+  closeModal(); showToast(pass ? 'Password reset and user updated' : 'User updated'); renderUsers();
 }
 
 async function disableUser(userId){
