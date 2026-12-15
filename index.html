@@ -252,9 +252,46 @@ select.inp{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns
 .card.tap:hover{border-color:var(--amber)}
 .v-off{opacity:.55}
 
+
+/* dashboard v2 */
+.d-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px}
+.d-stat{display:flex;flex-direction:column;align-items:flex-start;gap:2px;background:#fff;border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;cursor:pointer;font-family:inherit;text-align:left;transition:transform .15s ease,box-shadow .15s ease,border-color .15s}
+.d-stat:hover{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,.06);border-color:var(--amber-border)}
+.d-stat:active{transform:scale(.98)}
+.d-stat-n{font-size:28px;font-weight:700;color:var(--charcoal);margin:0;letter-spacing:-.5px}
+.d-stat-l{font-size:12px;color:var(--muted)}
+.d-stat.amber .d-stat-n{color:var(--amber-dark)}.d-stat.red .d-stat-n{color:var(--red)}.d-stat.green .d-stat-n{color:#059669}
+.d-card{background:#fff;border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;margin-bottom:12px}
+.d-h{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:12px}
+.d-trends{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.d-trend-l{font-size:12px;color:var(--muted)}
+.d-trend-n{font-size:20px;font-weight:700;margin-top:2px}
+.d-trend-s{font-size:11px;color:var(--muted)}
+.d-arrow{font-size:11px}.d-arrow.good{color:#059669}.d-arrow.bad{color:var(--red)}
+.d-grid{display:grid;grid-template-columns:3fr 2fr;gap:12px}
+.d-grid .d-card{margin-bottom:12px}
+.d-table{width:100%;border-collapse:collapse;font-size:13px}
+.d-table th{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);text-align:left;font-weight:700;padding:0 6px 8px}
+.d-table td{padding:7px 6px;border-top:1px solid var(--border)}
+.d-table .num{text-align:right;white-space:nowrap}
+.d-grp td{font-size:11px;font-weight:700;color:var(--amber-dark);background:var(--cream);padding:5px 6px}
+.d-row{cursor:pointer;transition:background .12s}.d-row:hover{background:var(--amber-light)}
+.d-red{color:var(--red);font-weight:700}
+.d-bar{display:inline-block;width:50px;height:6px;background:var(--surface2);border-radius:3px;margin-right:8px;vertical-align:middle;overflow:hidden;position:relative}
+.d-bar span{position:absolute;left:0;top:0;bottom:0;background:#E8A598;border-radius:3px}
+.d-bar span.hot{background:var(--red)}
+.d-bar.wide{display:block;width:100%;margin:6px 0 0}
+.d-bar.wide span{background:var(--amber-border)}
+.d-bar.wide span.over{background:var(--red);opacity:.75}
+.d-who{padding:8px 0;border-top:1px solid var(--border);cursor:pointer;font-size:13px}
+.d-who:first-of-type{border-top:none;padding-top:0}
+.d-who:hover span{color:var(--amber-dark)}
+.d-who-top{display:flex;justify-content:space-between;gap:8px}
+@media(max-width:900px){.d-grid{grid-template-columns:1fr}}
+@media(max-width:768px){.d-stats{grid-template-columns:repeat(2,1fr)}.d-trends{grid-template-columns:1fr 1fr 1fr;gap:6px}.d-trend-n{font-size:16px}}
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;animation-delay:0s!important;transition-duration:.01ms!important}
-  .metric.tap:hover,.ticket-card:hover{transform:none}
+  .metric.tap:hover,.ticket-card:hover,.d-stat:hover{transform:none}
 }
 </style>
 </head>
@@ -817,6 +854,7 @@ function goTickets(status, extra){
   window._ticketStatus = status || 'all';
   window._ticketExtra = extra || null;
   window._viewOverride = (ticketView() === 'board') ? 'list' : null;
+  if(window._dashLoc !== undefined){ window._ticketLoc = window._dashLoc; window._dashLoc = undefined; }
   navTo('tickets');
 }
 function tile(label, n, color, status, extra, hint){
@@ -934,44 +972,108 @@ async function fileToBase64(file){
 // ============================================================
 // DASHBOARD
 // ============================================================
-function dashPanel(vis){
-  var tab = window._dashTab || 'attention';
-  var lists = {
-    attention: {label:'Needs attention', items: vis.filter(function(t){ return t.status==='Open' && !t.assigned_to; }), go:"goTickets('Open','unassigned')", empty:'Nothing waiting for a person ✓'},
-    overdue: {label:'Overdue', items: vis.filter(isOverdue).sort(function(a,b){ return new Date(a.created_at)-new Date(b.created_at); }), go:"goTickets('all','overdue')", empty:'Nothing overdue ✓'},
-    progress: {label:'In progress', items: vis.filter(function(t){ return t.status==='In Progress'; }), go:"goTickets('In Progress')", empty:'Nothing in progress'}
-  };
-  var cur = lists[tab] || lists.attention;
-  var seg = '<div class="seg">'+Object.keys(lists).map(function(k){
-    return '<button class="'+(k===tab?'active':'')+'" onclick="window._dashTab=\''+k+'\';renderDashboard()">'+lists[k].label+' ('+lists[k].items.length+')</button>';
-  }).join('')+'</div>';
-  return '<div class="sec-hdr" style="flex-wrap:wrap;gap:8px">'+seg
-    + (cur.items.length > 6 ? '<button class="link-btn" onclick="'+cur.go+'">View all '+cur.items.length+' →</button>' : '')+'</div>'
-    + (cur.items.length ? '<div class="stagger" style="max-width:820px">'+cur.items.slice(0,6).map(function(t){ return miniTicketCard(t); }).join('')+'</div>'
-       : '<div class="empty" style="padding:1.5rem"><div class="empty-text">'+cur.empty+'</div></div>');
-}
-
 function renderDashboard(){
-  var vis = visibleTickets().filter(function(t){ return !isArchived(t); });
-  var open = vis.filter(function(t){ return t.status==='Open'; }).length;
-  var inProg = vis.filter(function(t){ return t.status==='In Progress'; }).length;
-  var resolved = vis.filter(function(t){ return t.status==='Resolved'; }).length;
-  var hold = vis.filter(function(t){ return t.status==='On Hold'; }).length;
-  var needsAttn = vis.filter(function(t){ return t.status==='Open' && !t.assigned_to; });
-  var inProgress = vis.filter(function(t){ return t.status==='In Progress'; });
-  var overdue = vis.filter(isOverdue).length;
+  var cityF = window._dashCity || 'all';
+  var all = visibleTickets();
+  var cityLoc = cityF === 'all' ? '' : 'city:'+cityF;
+  var inCity = function(t){ return cityF === 'all' || getLoc(t.location_id).city === cityF; };
+  var vis = all.filter(function(t){ return inCity(t) && !isArchived(t); });
+  var act = vis.filter(isActive);
+  var waiting = act.filter(function(t){ return t.status === 'Open' && !t.assigned_to; });
+  var overdue = act.filter(isOverdue);
+  var DAY = 86400000, now = Date.now();
+  function closedAt(t){ return (t.status==='Resolved'||t.status==='Closed') ? new Date(t.resolved_at || t.updated_at || t.created_at).getTime() : null; }
+  function inWin(ms, from, to){ return ms !== null && ms >= now - from*DAY && ms < now - to*DAY; }
+  var cityAll = all.filter(inCity);
+  var openedW = cityAll.filter(function(t){ return inWin(new Date(t.created_at).getTime(), 7, 0); }).length;
+  var openedL = cityAll.filter(function(t){ return inWin(new Date(t.created_at).getTime(), 14, 7); }).length;
+  var closedWl = cityAll.filter(function(t){ return inWin(closedAt(t), 7, 0); });
+  var closedLl = cityAll.filter(function(t){ return inWin(closedAt(t), 14, 7); });
+  function avgDays(list){ if(!list.length) return null; return list.reduce(function(s,t){ return s + (closedAt(t) - new Date(t.created_at).getTime())/DAY; },0)/list.length; }
+  var avgW = avgDays(closedWl), avgL = avgDays(closedLl);
+
+  function stat(n, label, cls, onclick){
+    return '<button class="d-stat '+(cls||'')+'" onclick="'+onclick+'"><span class="d-stat-n metric-num" data-n="'+n+'">'+n+'</span><span class="d-stat-l">'+label+'</span></button>';
+  }
+  function trend(label, cur, prev, goodDown, fmt){
+    fmt = fmt || function(x){ return x===null ? '–' : String(Math.round(x)); };
+    var arrow = '', cls = 'flat';
+    if(cur !== null && prev !== null && Math.round(cur) !== Math.round(prev)){
+      var up = cur > prev; arrow = up ? '▲' : '▼';
+      cls = (up === !goodDown) ? 'good' : 'bad';
+    }
+    return '<div class="d-trend"><div class="d-trend-l">'+label+'</div><div class="d-trend-n">'+fmt(cur)+' <span class="d-arrow '+cls+'">'+arrow+'</span></div><div class="d-trend-s">last week '+fmt(prev)+'</div></div>';
+  }
+
+  // by location
+  var locRows = {};
+  act.forEach(function(t){
+    var l = getLoc(t.location_id); var k = t.location_id || 'none';
+    if(!locRows[k]) locRows[k] = {loc:l, id:k, active:0, overdue:0, oldest:0};
+    var r = locRows[k]; r.active++; if(isOverdue(t)) r.overdue++; r.oldest = Math.max(r.oldest, ticketAgeDays(t));
+  });
+  var byCity = {};
+  Object.values(locRows).forEach(function(r){ var c = r.loc.city || ''; (byCity[c] = byCity[c] || []).push(r); });
+  var maxOver = Math.max.apply(null, [1].concat(Object.values(locRows).map(function(r){ return r.overdue; })));
+  var locHtml = Object.keys(byCity).sort(function(a,b){ return getCity(a).name.localeCompare(getCity(b).name); }).map(function(c){
+    var rows = byCity[c].sort(function(a,b){ return b.overdue - a.overdue || b.active - a.active; });
+    return (cityF==='all' ? '<tr class="d-grp"><td colspan="4">'+esc(c ? getCity(c).name : 'Other')+'</td></tr>' : '')
+      + rows.map(function(r){
+        var hot = r.overdue && r.overdue >= maxOver*0.5;
+        return '<tr class="d-row" onclick="goLocTickets(\''+r.id+'\')"><td>'+esc(r.loc.name)+'</td><td class="num">'+r.active+'</td>'
+          + '<td class="num"><span class="d-bar"><span style="width:'+Math.round(r.overdue/maxOver*100)+'%" class="'+(hot?'hot':'')+'"></span></span>'+r.overdue+'</td>'
+          + '<td class="num '+(r.oldest>=30?'d-red':'')+'">'+r.oldest+'d</td></tr>';
+      }).join('');
+  }).join('');
+
+  // who's holding what
+  var who = {};
+  act.forEach(function(t){
+    var keys = [];
+    if(t.assigned_to) keys.push('u:'+t.assigned_to);
+    if(t.vendor_id) keys.push('v:'+t.vendor_id);
+    keys.forEach(function(k){ if(!who[k]) who[k] = {k:k, n:0, over:0}; who[k].n++; if(isOverdue(t)) who[k].over++; });
+  });
+  var whoList = Object.values(who).sort(function(a,b){ return b.n - a.n; }).slice(0, 8);
+  var maxN = Math.max.apply(null, [1].concat(whoList.map(function(w){ return w.n; })));
+  var whoHtml = whoList.length ? whoList.map(function(w){
+    var isV = w.k[0] === 'v', id = w.k.slice(2);
+    var name = isV ? getVendor(id).name : getUser(id).name;
+    return '<div class="d-who" onclick="window._dashLoc=\''+cityLoc+'\';goTickets(\'all\',\'who:'+w.k+'\')"><div class="d-who-top"><span>'+(isV?'🧰 ':'')+esc(name)+'</span><span><strong>'+w.n+'</strong>'+(w.over?' <span class="d-red">· '+w.over+' overdue</span>':'')+'</span></div>'
+      + '<div class="d-bar wide"><span style="width:'+Math.round(w.n/maxN*100)+'%"></span><span class="over" style="width:'+Math.round(w.over/maxN*100)+'%"></span></div></div>';
+  }).join('') : '<div class="empty-text" style="padding:1rem 0;color:var(--muted)">Nobody is holding tickets</div>';
+
+  // act now
+  var pri = {High:0, Medium:1, Low:2};
+  var urgent = act.filter(function(t){ return isOverdue(t) || (!t.assigned_to && t.status==='Open'); })
+    .sort(function(a,b){ return (pri[a.priority]||1) - (pri[b.priority]||1) || ticketAgeDays(b) - ticketAgeDays(a); }).slice(0,5);
+
+  var citySeg = '<div class="seg">'+[['all','All']].concat(cities.map(function(c){ return [c.id, c.name]; })).map(function(c){
+    return '<button class="'+(cityF===c[0]?'active':'')+'" onclick="window._dashCity=\''+c[0]+'\';renderDashboard();countUp(document.getElementById(\'main\'))">'+esc(c[1])+'</button>';
+  }).join('')+'</div>';
+  function go(status, extra){ return "window._dashLoc='"+cityLoc+"';goTickets('"+status+"'"+(extra?",'"+extra+"'":"")+")"; }
 
   document.getElementById('main').innerHTML = '<div class="fade-in">'
     + '<div class="page-hdr"><div><div class="page-title">Dashboard</div><div class="page-sub">'+new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})+'</div></div>'
-    + '<button class="btn sm" onclick="refreshPage()">↻ Refresh</button></div>'
-    + '<div class="metrics">'
-    + tile('Open', open, '#2563EB', 'Open')
-    + tile('In Progress', inProg, '#7C3AED', 'In Progress')
-    + tile('Resolved', resolved, '#059669', 'Resolved', null, 'Last '+ARCHIVE_DAYS+' days →')
-    + tile('On Hold', hold, '#92400E', 'On Hold')
-    + tile('Overdue', overdue, '#C0392B', 'all', 'overdue', 'Oldest first →')
+    + '<div style="display:flex;gap:8px;align-items:center">'+citySeg+'<button class="btn sm" onclick="refreshPage()">↻</button></div></div>'
+    + '<div class="d-stats">'
+    + stat(act.length, 'active', '', go('all'))
+    + stat(waiting.length, 'waiting for someone', waiting.length?'amber':'', go('Open','unassigned'))
+    + stat(overdue.length, 'overdue', overdue.length?'red':'', go('all','overdue'))
+    + stat(closedWl.length, 'closed this week', 'green', go('Resolved'))
     + '</div>'
-    + dashPanel(vis)
+    + '<div class="d-card d-trends">'
+    + trend('Opened this week', openedW, openedL, true)
+    + trend('Closed this week', closedWl.length, closedLl.length, false)
+    + trend('Avg days to close', avgW, avgL, true, function(x){ return x===null ? '–' : (x<10 ? x.toFixed(1) : Math.round(x)); })
+    + '</div>'
+    + '<div class="d-grid">'
+    + '<div class="d-card"><div class="d-h">By location</div><table class="d-table"><thead><tr><th>Location</th><th class="num">Active</th><th class="num">Overdue</th><th class="num">Oldest</th></tr></thead><tbody>'+(locHtml||'<tr><td colspan="4" style="color:var(--muted)">No active tickets</td></tr>')+'</tbody></table></div>'
+    + '<div class="d-card"><div class="d-h">Who\'s holding what</div>'+whoHtml+'</div>'
+    + '</div>'
+    + '<div class="d-card"><div class="sec-hdr"><div class="d-h" style="margin:0">Act now</div>'+(overdue.length+waiting.length>5?'<button class="link-btn" onclick="'+go('all','overdue')+'">All overdue →</button>':'')+'</div>'
+    + (urgent.length ? '<div class="stagger">'+urgent.map(function(t){ return miniTicketCard(t); }).join('')+'</div>' : '<div class="empty" style="padding:1rem"><div class="empty-text">Nothing urgent ✓</div></div>')
+    + '</div>'
     + '</div>';
   clearPulseSoon();
 }
@@ -1036,6 +1138,10 @@ function renderTickets(){
   if(extra === 'overdue'){
     filtered = filtered.filter(isOverdue).sort(function(a,b){ return new Date(a.created_at) - new Date(b.created_at); });
     chip = '<div class="filter-chip">Overdue only, oldest first <button title="Clear" onclick="window._ticketExtra=null;renderTickets()">✕</button></div>';
+  } else if(extra && extra.indexOf('who:') === 0){
+    var wk = extra.slice(4), wid = wk.slice(2), isV = wk[0] === 'v';
+    filtered = filtered.filter(function(t){ return isActive(t) && (isV ? t.vendor_id === wid : t.assigned_to === wid); });
+    chip = '<div class="filter-chip" style="background:var(--amber-light);color:var(--amber-dark)">Held by '+esc(isV ? getVendor(wid).name : getUser(wid).name)+' <button title="Clear" onclick="window._ticketExtra=null;renderTickets()">✕</button></div>';
   } else if(extra === 'warn' || extra === 'ok'){
     filtered = filtered.filter(function(t){ return ageLevel(t) === extra; }).sort(function(a,b){ return new Date(a.created_at) - new Date(b.created_at); });
     chip = '<div class="filter-chip" style="background:var(--amber-light);color:var(--amber-dark)">'+(extra==='warn'?'Getting old':'Within limits')+', oldest first <button title="Clear" onclick="window._ticketExtra=null;renderTickets()">✕</button></div>';
